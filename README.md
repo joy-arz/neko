@@ -6,6 +6,7 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 
 ## Controls
 
+- The feed shuffles at launch and when you bring the feed back from the background. Switch between Feed and Browse with the top pill. The grid icon opens the library. Switching screens preserves your place.
 - Swipe vertically to change items. Tap the center of a video to pause or resume.
 - Double-tap the left or right third to skip five seconds. Hold the right third for temporary fast playback. Choose 2×, 2.5× or 3× in Settings.
 - Drag the bottom line to seek. Pinch photos to zoom. Open Library for the grid and folder controls.

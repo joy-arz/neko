@@ -16,6 +16,7 @@ internal class VideoTexture(
     context: Context,
     private val uri: Uri,
     private val platform: Boolean,
+    private val photo: Boolean,
     private val startSeconds: Double,
     private val onPrimed: (Long) -> Unit,
     private val onAspect: (Float) -> Unit,
@@ -52,7 +53,9 @@ internal class VideoTexture(
                     reportFrame()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> main.post {
-                    if (!closed) onError("Playback ended before the file could loop.")
+                    if (!closed && (!photo || !rendered)) {
+                        onError(if (photo) "This photo could not be decoded." else "The video stopped unexpectedly.")
+                    }
                 }
             }
         }
@@ -179,12 +182,13 @@ internal class VideoTexture(
                 mpv.setOptionString("opengl-es", "yes")
                 mpv.setOptionString("hwdec", "mediacodec-copy")
                 mpv.setOptionString("ao", "audiotrack")
-                mpv.setOptionString("loop-file", "inf")
+                mpv.setOptionString("loop-file", if (photo) "no" else "inf")
+                if (photo) mpv.setOptionString("keep-open", "always")
                 mpv.setOptionString("pause", if (paused) "yes" else "no")
                 mpv.setOptionString("image-display-duration", "inf")
                 mpv.setOptionString("demuxer-max-bytes", "4MiB")
                 mpv.setOptionString("audio-display", "no")
-                mpv.setOptionString("start", startSeconds.toString())
+                if (!photo && startSeconds > 0) mpv.setOptionString("start", startSeconds.toString())
                 mpv.init()
                 surface = Surface(texture).also(mpv::attachSurface)
                 mpv.setPropertyString("android-surface-size", "${width}x$height")

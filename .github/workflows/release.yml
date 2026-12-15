@@ -49,4 +49,4 @@ jobs:
       - name: Publish signed artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Nekö $GITHUB_REF_NAME" --notes "Most phones use Neko-arm64-v8a.apk. Use Neko-armeabi-v7a.apk for 32-bit ARM. Android 8 or later. Debug builds have a different signing certificate. This release retains verified updates across permission changes and includes five-second double-tap seeking, adjustable hold speed, a compact scrubber, the Nekö library grid and verified updates."
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Nekö $GITHUB_REF_NAME" --notes "Most phones use Neko-arm64-v8a.apk. Use Neko-armeabi-v7a.apk for 32-bit ARM. Android 8 or later. Debug builds have a different signing certificate. Nekö now shuffles the feed on open. Jump between Feed and Browse with the top switch. Includes a refreshed library and settings, AVIF decoding and fixes for photo playback."

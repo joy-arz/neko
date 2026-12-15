@@ -27,6 +27,7 @@ data class LibraryState(
 class LocalReelsApplication : Application() {
     val images by lazy {
         coil3.ImageLoader.Builder(this).components {
+            add(AvifPhotos)
             add(coil3.video.VideoFrameDecoder.Factory())
             if (android.os.Build.VERSION.SDK_INT >= 28) add(coil3.gif.AnimatedImageDecoder.Factory())
             else add(coil3.gif.GifDecoder.Factory())

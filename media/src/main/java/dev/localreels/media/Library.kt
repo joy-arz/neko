@@ -101,6 +101,7 @@ private val videos = "mp4 m4v mkv webm mov avi flv ts m2ts mts wmv 3gp 3g2 mpg m
 private val photos = "jpg jpeg png webp gif bmp heic heif avif tif tiff jxl".split(' ').toSet()
 
 private fun classifyVideo(mime: String, name: String): Boolean? = when {
+    name.substringAfterLast('.', "").lowercase() in photos -> false
     mime.startsWith("video/") -> true
     mime.startsWith("image/") -> false
     mime.startsWith("audio/") -> null

@@ -25,6 +25,14 @@ class MainActivity : ComponentActivity() {
     private val updates: Updates by viewModels()
     private val library: LibraryModel by viewModels()
 
+    private var session by mutableIntStateOf(0)
+    private var feedVisible = false
+
+    override fun onRestart() {
+        super.onRestart()
+        if (feedVisible) session++
+    }
+
     private var touchStart = 0L
     private var firstFrame = true
 
@@ -55,9 +63,24 @@ class MainActivity : ComponentActivity() {
             }
             var manage by rememberSaveable { mutableStateOf(false) }
             var browse by rememberSaveable { mutableStateOf(false) }
+            val screens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            val folder = state.folder?.uri
+            val benchmark = BuildConfig.BUILD_TYPE == "benchmark" && intent.getBooleanExtra("benchmarkStart", false)
+            val order = remember(session, folder) {
+                FeedOrder(folder?.let { getSharedPreferences("feed", MODE_PRIVATE).getString(it, null) })
+            }
+            val feedKey = remember(order) { java.util.UUID.randomUUID().toString() }
+            DisposableEffect(feedKey) {
+                onDispose { screens.removeState(feedKey) }
+            }
+            val shuffled = remember(order, state.items) {
+                if (benchmark) state.items else order.update(state.items)
+            }
+            var target by remember(order) { mutableStateOf<String?>(null) }
             val openSaved: (String) -> Unit = { uri ->
                 if (state.items.any { it.uri == uri }) {
-                    getSharedPreferences("feed", MODE_PRIVATE).edit().putString(state.folder!!.uri, uri).apply()
+                    screens.removeState(feedKey)
+                    target = uri
                     browse = false
                     manage = false
                     library.dismissSave()
@@ -66,6 +89,7 @@ class MainActivity : ComponentActivity() {
             var settings by rememberSaveable { mutableStateOf(false) }
             BackHandler(settings) { settings = false }
             val showFeed = !settings && state.items.isNotEmpty() && !manage && !browse
+            SideEffect { feedVisible = showFeed }
             var lastError by rememberSaveable { mutableStateOf<String?>(null) }
             LaunchedEffect(state.error) {
                 if (state.error != null && state.error != lastError) manage = true
@@ -89,14 +113,18 @@ class MainActivity : ComponentActivity() {
                 }
                 UpdatePrompt(updates)
                 if (browse) {
-                    Browse(library, openSaved) { browse = false }
+                    screens.SaveableStateProvider("browse") {
+                        Browse(library, openSaved, toFeed = { browse = false; manage = false },
+                            toLibrary = { browse = false; manage = true }) { browse = false }
+                    }
                     return@NekoTheme
                 }
                 if (showFeed) {
-                    key(state.folder?.uri) {
-                        Feed(state.items, state.folder!!.uri,
-                            BuildConfig.BUILD_TYPE == "benchmark" && intent.getBooleanExtra("benchmarkStart", false),
-                            { manage = true }, { touchStart }, ::visible)
+                    key(session, folder) {
+                        screens.SaveableStateProvider(feedKey) {
+                            Feed(shuffled, requireNotNull(folder), true, { manage = true }, { touchStart },
+                                openBrowse = { browse = true }, initialUri = target, onVisible = ::visible)
+                        }
                     }
                     return@NekoTheme
                 }

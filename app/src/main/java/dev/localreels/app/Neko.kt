@@ -6,6 +6,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -14,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -39,16 +48,18 @@ private val palette = darkColorScheme(
     outline = Color(0xFF98889F), outlineVariant = Color(0xFF493A51)
 )
 private val type = Typography(
-    headlineLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
+    headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
         fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-1).sp),
-    headlineSmall = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
+    headlineSmall = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
         fontSize = 26.sp, lineHeight = 32.sp),
     titleMedium = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold)
 )
 
 @Composable
 internal fun NekoTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = palette, typography = type, content = content)
+    MaterialTheme(colorScheme = palette, typography = type,
+        shapes = Shapes(medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp)),
+        content = content)
 }
 
 @Composable
@@ -72,7 +83,7 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                 Brand()
                 Spacer(Modifier.weight(1f))
                 if (folder != null) TextButton(onClick = browse) { Text("Browse") }
-                TextButton(onClick = settings) { Text("Settings") }
+                Tool(Icons.Rounded.Settings, "Settings", settings)
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             SaveNotice(model, saving, open)
@@ -80,11 +91,11 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
             if (folder == null) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.Center) {
-                    Image(painterResource(R.drawable.neko), null, Modifier.size(116.dp))
+                    WelcomeArt()
                     Spacer(Modifier.height(24.dp))
-                    Text("Your media,\none swipe away.", style = MaterialTheme.typography.headlineLarge)
+                    Text("Your own feed", style = MaterialTheme.typography.headlineLarge)
                     Spacer(Modifier.height(14.dp))
-                    Text("Choose a folder of photos and videos. Nekö includes its subfolders and plays everything offline.",
+                    Text("Choose a folder to shuffle photos and videos from it and its subfolders. Playback works offline.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(28.dp))
                     Button(onClick = choose, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
@@ -102,18 +113,32 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                 verticalArrangement = Arrangement.spacedBy(5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.padding(horizontal = 4.dp)) {
-                        Text(folder.name, style = MaterialTheme.typography.headlineLarge,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${state.items.size} items", Modifier.weight(1f), color = lilac)
-                            TextButton(onClick = choose, enabled = enabled) { Text("Change folder") }
-                            TextButton(onClick = scan, enabled = enabled) { Text("Rescan") }
+                        Section {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(folder.name, style = MaterialTheme.typography.headlineSmall,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val videos = remember(state.items) { state.items.count { it.video } }
+                                    val photos = state.items.size - videos
+                                    val videoCount = pluralStringResource(R.plurals.videos, videos, videos)
+                                    val photoCount = pluralStringResource(R.plurals.photos, photos, photos)
+                                    Text("$videoCount   /   $photoCount",
+                                        color = lilac, style = MaterialTheme.typography.bodySmall)
+                                }
+                                IconButton(onClick = scan, enabled = enabled) { Icon(Icons.Rounded.Refresh, "Rescan") }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = resume, enabled = state.items.isNotEmpty()) {
+                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                    Text("Open feed")
+                                }
+                                TextButton(onClick = choose, enabled = enabled) { Text("Change folder") }
+                            }
                         }
                         if (state.items.isNotEmpty()) {
-                            Button(onClick = resume, modifier = Modifier.fillMaxWidth()) { Text("Open feed") }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("All", "Videos", "Photos").forEachIndexed { i, name ->
-                                    FilterChip(filter == i, { filter = i }, { Text(name) })
+                                    Choice(name, filter == i) { filter = i }
                                 }
                             }
                         }
@@ -139,10 +164,15 @@ private fun Tile(file: MediaItem, open: () -> Unit) {
         var failed by remember { mutableStateOf(false) }
         AsyncImage(request, file.name, app.images, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop, onError = { failed = true })
-        if (failed) Text(file.name, Modifier.align(Alignment.Center).padding(8.dp), maxLines = 3)
-        if (file.video) Text("▶", Modifier.align(Alignment.BottomStart).padding(6.dp)
-            .background(Color.Black.copy(alpha = .64f), RoundedCornerShape(6.dp)).padding(5.dp),
-            color = Color.White, style = MaterialTheme.typography.labelSmall)
+        if (failed) Column(Modifier.align(Alignment.Center).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(file.name.substringAfterLast('.', "").uppercase().take(5),
+                color = lilac, style = MaterialTheme.typography.titleMedium)
+            Text(file.name, style = MaterialTheme.typography.labelMedium, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (file.video) Icon(Icons.Rounded.PlayArrow, "Video", Modifier.align(Alignment.BottomEnd).padding(6.dp)
+            .background(Color.Black.copy(alpha = .72f), CircleShape).size(30.dp).padding(5.dp), tint = Color.White)
     }
 }
 
@@ -157,21 +187,59 @@ internal fun Preferences(close: () -> Unit, updates: Updates) {
                 Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
                 TextButton(onClick = close) { Text("Done") }
             }
-            Text("Hold speed", style = MaterialTheme.typography.titleMedium)
-            Text("Hold the right side of a video to speed up. Release to return to normal.")
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf(2f, 2.5f, 3f).forEach { rate ->
-                    FilterChip(speed == rate, {
-                        speed = rate
-                        prefs.edit().putFloat("boost", rate).apply()
-                    }, { Text("${rate.toString().removeSuffix(".0")}×") }, Modifier.weight(1f))
+            Section {
+                Text("Hold speed", style = MaterialTheme.typography.titleMedium)
+                Text("Hold the right side of a video to speed up. Release to return to normal.")
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(2f, 2.5f, 3f).forEach { rate ->
+                        FilterChip(speed == rate, {
+                            speed = rate
+                            prefs.edit().putFloat("boost", rate).apply()
+                        }, { Text("${rate.toString().removeSuffix(".0")}×") }, Modifier.weight(1f))
+                    }
                 }
             }
-            HorizontalDivider()
-            Text("Feed controls", style = MaterialTheme.typography.titleMedium)
-            Text("Tap the center to pause or play. Double-tap left or right to skip 5 seconds. Drag the line at the bottom to seek.")
-            HorizontalDivider()
-            UpdateSettings(updates)
+            Section {
+                Text("Feed controls", style = MaterialTheme.typography.titleMedium)
+                Text("Tap the center to play or pause. Double-tap either side to skip 5 seconds. Drag the bottom line to seek.\n\nOpen Browse from the top switch. The grid opens your library. Each launch starts a new shuffle.")
+            }
+            Section { UpdateSettings(updates) }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeArt() {
+    Box(Modifier.fillMaxWidth().height(218.dp).background(
+        Brush.radialGradient(listOf(Color(0xFF593851), ink))), contentAlignment = Alignment.Center) {
+        for (i in listOf(-1, 1, 0)) {
+            val colors = when (i) {
+                -1 -> listOf(Color(0xFF817BBF), Color(0xFF403B66))
+                1 -> listOf(Color(0xFFFFBE89), Color(0xFFB75472))
+                else -> listOf(Color(0xFF473550), Color(0xFF2B2237))
+            }
+            Box(Modifier.offset(x = (i * 66).dp, y = if (i == 0) 0.dp else 10.dp)
+                .rotate(i * 14f).size(120.dp, 160.dp).shadow(14.dp, RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(colors))
+                .border(1.dp, Color.White.copy(.24f), RoundedCornerShape(20.dp)),
+                contentAlignment = Alignment.Center) {
+                if (i == 0) Image(painterResource(R.drawable.neko), null, Modifier.size(84.dp))
+                else Canvas(Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    drawCircle(Color(0xFFFFE2BC), w * .13f, Offset(if (i == 1) w * .68f else w * .29f, h * .28f))
+                    for (layer in 0..1) {
+                        val y = h * (.55f + .23f * layer)
+                        val ridge = Path().apply {
+                            moveTo(0f, y)
+                            quadraticTo(w * .25f, y - h * .24f, w * .49f, y)
+                            quadraticTo(w * .76f, y + h * .15f, w, y - h * .1f)
+                            lineTo(w, h); lineTo(0f, h); close()
+                        }
+                        drawPath(ridge, ink.copy(.34f + .18f * layer))
+                    }
+                }
+            }
         }
     }
 }

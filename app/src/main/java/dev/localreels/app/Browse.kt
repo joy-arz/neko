@@ -1,6 +1,10 @@
 package dev.localreels.app
 
 import android.content.Context
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -31,7 +35,8 @@ private val standard by lazy { WebSources() }
 private val encrypted by lazy { WebSources(encryptedDns = true) }
 
 @Composable
-internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, close: () -> Unit) {
+internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: () -> Unit,
+                    toLibrary: () -> Unit, close: () -> Unit) {
     val saving by model.saving.collectAsStateWithLifecycle()
     var watching by remember { mutableStateOf<Listing?>(null) }
     var collection by rememberSaveable { mutableStateOf<String?>(null) }
@@ -59,19 +64,21 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, close: () 
         }
     }
     var doh by remember { mutableStateOf(prefs.getBoolean("doh", false)) }
-    var selected by rememberSaveable { mutableStateOf(Site.RULE34) }
+    var selected by rememberSaveable {
+        mutableStateOf(Site.entries.firstOrNull { it.name == prefs.getString("selected", null) && enabled[it] == true }
+            ?: Site.entries.firstOrNull { enabled[it] == true } ?: Site.RULE34)
+    }
     var settings by rememberSaveable { mutableStateOf(false) }
     val back = { if (settings) settings = false else close() }
     BackHandler { back() }
     Surface(Modifier.fillMaxSize()) {
         Column(if (watching == null) Modifier.safeDrawingPadding().imePadding().padding(horizontal = 12.dp) else Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
             if (watching == null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (settings) "Web sources" else "Browse", Modifier.weight(1f),
-                        style = MaterialTheme.typography.headlineSmall)
-                    if (!settings) TextButton(onClick = { settings = true }) { Text("Sources") }
-                    TextButton(onClick = back) { Text(if (settings) "Done" else "Library") }
+                if (!settings) ModeBar(true, toFeed, toLibrary) { settings = true }
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Web sources", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    TextButton(onClick = back) { Text("Done") }
                 }
                 SaveNotice(model, saving, openSaved)
                 if (settings) {
@@ -104,18 +111,24 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, close: () 
                     }
                     return@Column
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Site.entries.forEach { site ->
-                        FilterChip(selected == site, { selected = site }, { Text(site.label) }, Modifier.weight(1f))
+                        Choice(site.label, selected == site) {
+                            selected = site
+                            prefs.edit().putString("selected", site.name).apply()
+                        }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (collection == null) "Discover" else "Saved lists", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                     for (name in listOf(HISTORY, LATER)) {
-                        FilterChip(selected = collection == name, onClick = {
-                            collection = if (collection == name) null else name
-                        }, label = { Text(name) })
+                        TextButton(onClick = { collection = if (collection == name) null else name }) {
+                            Text(if (collection == name) "Close" else name)
+                        }
                     }
                 }
+                HorizontalDivider()
             }
             val active = collection
             if (active != null) {
@@ -126,10 +139,13 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, close: () 
             } else if (enabled[selected] != true) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
                     verticalArrangement = Arrangement.Center) {
-                    Text("${selected.label} is off", style = MaterialTheme.typography.headlineSmall)
-                    Text("Choose which websites Nekö can contact. Adult websites are for ages 18 and up.",
-                        Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { settings = true }) { Text("Manage sources") }
+                    Section {
+                        Icon(Icons.Rounded.Lock, null, Modifier.size(34.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("${selected.label} is off", style = MaterialTheme.typography.headlineSmall)
+                        Text("Choose which websites Nekö can contact. Adult websites are for ages 18 and up.",
+                            Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(onClick = { settings = true }) { Text("Manage sources") }
+                    }
                 }
             } else key(selected) { Results(selected, doh, model, openSaved, watching) { watching = it } }
         }
@@ -244,7 +260,8 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(draft, { draft = it.take(160) }, Modifier.weight(1f),
-                    label = { Text("Search ${site.label}") }, singleLine = true)
+                    placeholder = { Text("Search ${site.label}") }, singleLine = true,
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(20.dp))
                 TextButton(onClick = {
                     val term = draft.trim()
                     if (term == query && imported == null) refresh()
@@ -252,11 +269,10 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                 }) { Text(if (draft.trim() == query && imported == null) "Refresh" else "Search") }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(category == null && query.isEmpty() && imported == null,
-                    { restart(null, "") }, { Text("All") }) }
+                item { Choice("All", category == null && query.isEmpty() && imported == null) { restart(null, "") } }
                 item { OutlinedButton(onClick = { directory = true }) { Text("Categories") } }
                 items((listOfNotNull(category) + choices).distinctBy { it.url }.take(12), key = { it.url }) { option ->
-                    FilterChip(category == option && imported == null, { restart(option, "") }, { Text(option.title) })
+                    Choice(option.title, category == option && imported == null) { restart(option, "") }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {

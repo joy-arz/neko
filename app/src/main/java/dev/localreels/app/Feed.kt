@@ -47,12 +47,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean, onLibrary: () -> Unit, gestureStart: () -> Long, onVisible: (Int, Boolean, Long, Long) -> Unit) {
+internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean, onLibrary: () -> Unit, gestureStart: () -> Long,
+                  openBrowse: () -> Unit = {}, initialUri: String? = null, onVisible: (Int, Boolean, Long, Long) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("feed", Context.MODE_PRIVATE) }
     val boost = remember { prefs.getFloat("boost", 2f) }
     val initial = remember(folder) {
-        val saved = if (startAtFirst) null else prefs.getString(folder, null)
+        val saved = initialUri ?: if (startAtFirst) null else prefs.getString(folder, null)
         if (saved == null) 0 else items.indexOfFirst { it.uri == saved }.coerceAtLeast(0)
     }
     val pager = rememberPagerState(initialPage = initial) { items.size }
@@ -94,9 +95,10 @@ internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean,
                     Unit
                 }) else null)
         }
-        TextButton(onClick = onLibrary, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp),
-            colors = ButtonDefaults.textButtonColors(containerColor = Color.Black.copy(alpha = .65f), contentColor = Color.White)) {
-            Text("Library")
+        Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+            listOf(Color.Black.copy(alpha = .62f), Color.Transparent)))
+            .safeDrawingPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
+            ModeBar(false, openBrowse, onLibrary)
         }
     }
 }
@@ -172,16 +174,17 @@ private fun MediaPage(
             key(platform) {
                 AndroidView(
                     factory = {
-                        VideoTexture(it, Uri.parse(item.uri), platform, position,
+                        VideoTexture(it, Uri.parse(item.uri), platform, !item.video, position,
                             onPrimed = { time -> primedAt = time },
                             onAspect = { value -> aspect = value }, onFrame = { frame = true },
                             onError = { reason ->
-                                if (platform) fallback = true else error = reason
+                                if (platform) fallback = true
+                                else error = if (item.video) reason else "Can’t open this photo. Check the file or try again."
                             },
                             onProgress = { time, length -> position = time; duration = length }).also { player -> view = player }
                     },
                     modifier = Modifier.align(Alignment.Center)
-                        .then(if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize())
+                        .then(if (item.video && aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize())
                         .then(if (item.video) Modifier else Modifier.graphicsLayer { scaleX = zoom; scaleY = zoom }),
                     update = {
                         it.playback(playing, if (accelerated) boost.toDouble() else 1.0)
@@ -201,11 +204,14 @@ private fun MediaPage(
         val previewNeeded = item.video && allowFallback && !platform && !frame && (prepare || inViewport)
         if ((!item.video && !fallback && allowFallback) || previewNeeded) {
             val context = LocalContext.current
-            val request = remember(item.uri) {
+            val request = remember(item.uri, item.video) {
                 ImageRequest.Builder(context).data(Uri.parse(item.uri)).apply {
                     if (item.video) {
                         videoFrameMicros(0L)
                         size(576, 576)
+                        precision(Precision.INEXACT)
+                    } else {
+                        size(2048, 2048)
                         precision(Precision.INEXACT)
                     }
                 }.build()
@@ -291,7 +297,10 @@ private fun MediaPage(
         if (error != null) {
             Column(Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .85f)).padding(16.dp)) {
                 Text(error.orEmpty(), color = Color.White)
-                onSkip?.let { TextButton(onClick = it) { Text("Skip") } }
+                Row {
+                    TextButton(onClick = { fallback = false; error = null }) { Text("Retry") }
+                    onSkip?.let { TextButton(onClick = it) { Text("Skip") } }
+                }
             }
         }
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
