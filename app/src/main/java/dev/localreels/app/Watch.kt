@@ -1,0 +1,274 @@
+package dev.localreels.app
+
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import coil3.ImageLoader
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import dev.localreels.source.*
+import okhttp3.OkHttpClient
+import java.io.IOException
+
+private class Visit(val entry: Listing, var speed: Float = 1f) {
+    var position = 0L
+    var playing = true
+    val scroll = androidx.compose.foundation.lazy.LazyListState()
+}
+
+@Composable
+internal fun Watch(site: Site, entry: Listing, web: WebSources, model: LibraryModel,
+                   catalog: List<Listing>, images: ImageLoader, openSaved: (String) -> Unit, close: () -> Unit) {
+    val stack = remember(entry) { mutableStateListOf(Visit(entry)) }
+    val current = stack.last()
+    val orientation = LocalConfiguration.current.orientation
+    var full by remember(orientation) { mutableStateOf(orientation == Configuration.ORIENTATION_LANDSCAPE) }
+    fun back() {
+        when {
+            full -> full = false
+            stack.size > 1 -> stack.removeAt(stack.lastIndex)
+            else -> close()
+        }
+    }
+    BackHandler { back() }
+    val view = LocalView.current
+    val window = requireNotNull(androidx.activity.compose.LocalActivity.current).window
+    DisposableEffect(window, full, orientation) {
+        val controller = WindowCompat.getInsetsController(window, view)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val bars = WindowInsetsCompat.Type.systemBars()
+        if (full) controller.hide(bars) else controller.show(bars)
+        onDispose { if (full) controller.show(bars) }
+    }
+    key(current) {
+        WatchPage(site, current, web, model, catalog, images, openSaved, full, { full = !full },
+            if (stack.size > 1) "Previous video" else "Back to results", { back() }) {
+            stack.add(Visit(it, current.speed))
+        }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryModel,
+                      catalog: List<Listing>, images: ImageLoader, openSaved: (String) -> Unit,
+                      full: Boolean, toggle: () -> Unit, backLabel: String, back: () -> Unit,
+                      next: (Listing) -> Unit) {
+    val context = LocalContext.current
+    val app = context.applicationContext as LocalReelsApplication
+    val media = remember(web, visit) { web.mediaClient(site, visit.entry.url) }
+    val later by remember(site) { app.lists.entries(site.name, LATER) }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val queued = remember(later) { later.mapTo(hashSetOf()) { it.url } }
+    val library by model.state.collectAsStateWithLifecycle()
+    val saving by model.saving.collectAsStateWithLifecycle()
+    var attempt by remember { mutableIntStateOf(0) }
+    var info by remember(attempt) { mutableStateOf<WatchInfo?>(null) }
+    var failure by remember(attempt) { mutableStateOf<String?>(null) }
+    val entry = info?.entry ?: visit.entry
+    val url = info?.stream
+    val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { tree ->
+        if (tree != null && url != null) model.scan(tree) { model.save(site, entry, url, media) }
+    }
+    LaunchedEffect(visit, attempt) {
+        try {
+            info = web.watch(site, visit.entry)
+        } catch (e: IOException) {
+            failure = when (e) {
+                is UnsupportedPage -> "No supported video found on this page."
+                is HttpFailure -> "Site returned HTTP ${e.status}."
+                else -> "Could not load the watch page."
+            }
+        }
+    }
+    var related by remember(attempt) { mutableStateOf(emptyList<Listing>()) }
+    LaunchedEffect(info) {
+        val page = info ?: return@LaunchedEffect
+        related = page.related
+        if (related.isEmpty()) {
+            val fallback = try {
+                page.category?.let { web.load(site, true, "", category = it, cache = app.catalog).items }.orEmpty()
+            } catch (_: IOException) { emptyList() }
+            related = recommendations(site, entry, fallback + catalog)
+        }
+    }
+    var speed by remember { mutableFloatStateOf(visit.speed) }
+    var menu by remember(full, failure) { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    Surface(Modifier.fillMaxSize(), color = if (full) Color.Black else MaterialTheme.colorScheme.surface) {
+        Column(if (full) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) {
+            if (!full) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = back) { Text(backLabel) }
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.url)))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Open in browser") }
+            }
+            val viewport = LocalWindowInfo.current.containerSize
+            val inlineHeight = with(LocalDensity.current) {
+                minOf(viewport.height * .42f, viewport.width * 9f / 16f).toDp()
+            }
+            val size = if (full) Modifier.fillMaxSize() else Modifier.fillMaxWidth().height(inlineHeight)
+            Box(size.background(Color.Black), contentAlignment = Alignment.Center) {
+                if (failure != null) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(failure.orEmpty(), color = Color.White)
+                        Button(onClick = { attempt++ }) { Text("Retry video") }
+                    }
+                } else if (url == null) {
+                    CircularProgressIndicator()
+                } else {
+                    val player = remember(url) { webPlayer(context, media) }
+                    DisposableEffect(player) {
+                        var recorded = false
+                        val listener = object : Player.Listener {
+                            private var pausedDecoderFailure = false
+
+                            override fun onPlayerError(error: PlaybackException) {
+                                // Some codecs time out while holding a paused frame. Defer re-prepare
+                                // until Play so a long pause cannot cause a decoder restart loop.
+                                if (recorded && !player.playWhenReady &&
+                                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED) {
+                                    pausedDecoderFailure = true
+                                    if (BuildConfig.DEBUG) android.util.Log.d("BrowseMedia", "Paused decoder suspended")
+                                    return
+                                }
+                                failure = "Playback failed. Retry or open the original page."
+                            }
+                            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                                if (playWhenReady && pausedDecoderFailure) {
+                                    pausedDecoderFailure = false
+                                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                                }
+                            }
+
+                            override fun onPlaybackParametersChanged(parameters: androidx.media3.common.PlaybackParameters) {
+                                speed = parameters.speed
+                                visit.speed = speed
+                            }
+                            override fun onRenderedFirstFrame() {
+                                if (!recorded) {
+                                    app.updateList(site, HISTORY, entry)
+                                    recorded = true
+                                }
+                                if (BuildConfig.DEBUG) android.util.Log.d("BrowseMedia", "$site first frame")
+                            }
+                        }
+                        player.addListener(listener)
+                        player.setMediaItem(MediaItem.fromUri(url), visit.position)
+                        player.setPlaybackSpeed(speed)
+                        player.prepare()
+                        onDispose {
+                            visit.position = player.currentPosition.coerceAtLeast(0L)
+                            player.removeListener(listener)
+                            player.release()
+                        }
+                    }
+                    LifecycleResumeEffect(player) {
+                        player.playWhenReady = visit.playing
+                        onPauseOrDispose {
+                            visit.playing = player.playWhenReady
+                            player.pause()
+                        }
+                    }
+                    AndroidView(factory = { PlayerView(it).apply {
+                        setKeepContentOnPlayerReset(true)
+                        this.player = player
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    } }, modifier = Modifier.fillMaxSize(), onRelease = { it.player = null })
+                    Column(Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
+                        TextButton(onClick = { menu = !menu }, colors = overlayColors()) {
+                            Text(if (menu) "Close speeds" else "${speed}×")
+                        }
+                        if (menu) {
+                            LazyRow(Modifier.background(Color.Black.copy(alpha = .85f))) {
+                                items(listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)) { rate ->
+                                    TextButton(onClick = {
+                                        player.setPlaybackSpeed(rate)
+                                        menu = false
+                                    }, colors = overlayColors()) { Text("${rate}×") }
+                                }
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = toggle, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding(),
+                    colors = overlayColors()) { Text(if (full) "Exit fullscreen" else "Fullscreen") }
+            }
+            if (!full) LazyColumn(state = visit.scroll, contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Text(entry.title, style = MaterialTheme.typography.titleLarge)
+                    if (entry.details.isNotBlank()) Text(entry.details)
+                    info?.category?.let { Text(it.title, color = MaterialTheme.colorScheme.primary) }
+                    info?.description?.takeIf { it.isNotBlank() }?.let { description ->
+                        Text(description, maxLines = if (expanded) Int.MAX_VALUE else 3,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Show less" else "Show more") }
+                    }
+                }
+                item {
+                    LaterButton(site, entry, entry.url in queued)
+                    val folder = library.folder?.uri
+                    val writable = model.writable(folder)
+                    val saved = saving?.entry?.url == entry.url && saving?.savedUri != null
+                    Button(enabled = url != null && saving?.running != true && !library.busy && !saved,
+                        onClick = {
+                            if (writable && url != null) model.save(site, entry, url, media)
+                            else picker.launch(folder?.let(Uri::parse))
+                        }) { Text(if (saved) "Saved" else "Save to phone") }
+                    if (!writable) Text("Choose a writable library folder to save videos in its Saved subfolder.")
+                    SaveNotice(model, saving, openSaved)
+                    library.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+                if (related.isNotEmpty()) item { Text("Related videos", style = MaterialTheme.typography.titleMedium) }
+                items(related, key = { it.url }) { item ->
+                    VideoCard(site, item, images, item.url in queued) { next(item) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun overlayColors() = ButtonDefaults.textButtonColors(containerColor = Color.Black.copy(alpha = .6f),
+    contentColor = Color.White)
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun webPlayer(context: android.content.Context, media: OkHttpClient): ExoPlayer {
+    val factory = DefaultMediaSourceFactory(OkHttpDataSource.Factory(media))
+    return ExoPlayer.Builder(context).setMediaSourceFactory(factory).build()
+}

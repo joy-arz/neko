@@ -1,0 +1,64 @@
+package dev.localreels.source
+
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import org.json.JSONTokener
+import org.json.JSONArray
+import org.json.JSONException
+import org.jsoup.Jsoup
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+internal fun Site.mediaAllowed(raw: String): Boolean {
+    val url = raw.toHttpUrlOrNull() ?: return false
+    if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
+    return accepts(url) || when (this) {
+        Site.RULE34 -> url.host.endsWith(".rule34video.com") || url.host.endsWith(".boomio-cdn.com")
+        Site.PORNHUB -> url.host.endsWith(".phncdn.com")
+    }
+}
+
+internal fun restrictedMediaClient(base: OkHttpClient, site: Site, referer: String = site.home): OkHttpClient =
+    base.newBuilder().callTimeout(0, TimeUnit.SECONDS).followRedirects(false)
+        .addInterceptor { chain ->
+            var request = chain.request().newBuilder().header("Referer", referer).build()
+            for (hop in 0..4) {
+                if (!site.mediaAllowed(request.url.toString())) throw IOException("Unexpected media host")
+                val response = try {
+                    chain.proceed(request)
+                } catch (failure: IOException) {
+                    if (chain.call().isCanceled() || (failure !is java.net.SocketException &&
+                        failure !is java.net.UnknownHostException)) throw failure
+                    chain.proceed(request)
+                }
+                if (!response.isRedirect) return@addInterceptor response
+                response.close()
+                val next = response.header("Location")?.let { request.url.resolve(it) }
+                    ?: throw IOException("Invalid media redirect")
+                request = request.newBuilder().url(next).build()
+            }
+            throw IOException("Too many media redirects")
+        }.build()
+
+private val definitions = Regex("""["']mediaDefinitions["']\s*:\s*(?=\[)""")
+private val direct = Regex("""["']?(?:contentUrl|video_url|video_alt_url[0-9]*)["']?\s*:\s*["']([^"']+)["']""")
+
+internal fun findStream(site: Site, address: String, html: String, doc: org.jsoup.nodes.Document = Jsoup.parse(html, address)): String? {
+    val candidates = mutableListOf<String>()
+    for (match in definitions.findAll(html).take(3)) {
+        val array = try {
+            JSONTokener(html.substring(match.range.last + 1)).nextValue() as? JSONArray
+        } catch (_: JSONException) { null } ?: continue
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            candidates.add(item.optString("videoUrl"))
+        }
+    }
+    candidates += doc.select("video[src], video source[src]").map { it.absUrl("src") }
+    candidates += direct.findAll(html).sortedBy { it.value.contains("contentUrl") }.map { it.groupValues[1].replace("\\/", "/") }
+    candidates += doc.select("meta[property=og:video],meta[property=og:video:secure_url]").map { it.absUrl("content") }
+    return candidates.firstOrNull { raw ->
+        val path = raw.toHttpUrlOrNull()?.encodedPath.orEmpty().trimEnd('/')
+        site.mediaAllowed(raw) && (path.endsWith(".mp4", true) || path.endsWith(".m3u8", true))
+    }
+}

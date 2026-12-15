@@ -1,0 +1,115 @@
+package dev.localreels.app
+
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+class MainActivity : ComponentActivity() {
+    private val updates: Updates by viewModels()
+    private val library: LibraryModel by viewModels()
+
+    private var touchStart = 0L
+    private var firstFrame = true
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) touchStart = event.eventTime
+        return super.dispatchTouchEvent(event)
+    }
+
+    private fun visible(page: Int, video: Boolean, gestureStart: Long, primedAt: Long) {
+        val now = SystemClock.uptimeMillis()
+        if (firstFrame) {
+            firstFrame = false
+            reportFullyDrawn()
+            library.displayed()
+        }
+        if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "benchmark") {
+            android.util.Log.i("ReelsFrame", "page=$page video=$video uptime=$now touch=$gestureStart processStart=${android.os.Process.getStartUptimeMillis()} primed=$primedAt")
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            val state by library.state.collectAsStateWithLifecycle()
+            val saving by library.saving.collectAsStateWithLifecycle()
+            val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
+                uri?.let { library.scan(it) }
+            }
+            var manage by rememberSaveable { mutableStateOf(false) }
+            var browse by rememberSaveable { mutableStateOf(false) }
+            val openSaved: (String) -> Unit = { uri ->
+                if (state.items.any { it.uri == uri }) {
+                    getSharedPreferences("feed", MODE_PRIVATE).edit().putString(state.folder!!.uri, uri).apply()
+                    browse = false
+                    manage = false
+                    library.dismissSave()
+                }
+            }
+            var settings by rememberSaveable { mutableStateOf(false) }
+            BackHandler(settings) { settings = false }
+            val showFeed = !settings && state.items.isNotEmpty() && !manage && !browse
+            var lastError by rememberSaveable { mutableStateOf<String?>(null) }
+            LaunchedEffect(state.error) {
+                if (state.error != null && state.error != lastError) manage = true
+                lastError = state.error
+            }
+            BackHandler(manage && !settings && state.items.isNotEmpty()) { manage = false }
+            DisposableEffect(showFeed) {
+                val bars = WindowCompat.getInsetsController(window, window.decorView)
+                if (showFeed) {
+                    bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    bars.hide(WindowInsetsCompat.Type.systemBars())
+                } else bars.show(WindowInsetsCompat.Type.systemBars())
+                onDispose { }
+            }
+            LaunchedEffect(manage) { if (manage) library.displayed() }
+            LaunchedEffect(Unit) { if (!BuildConfig.DEBUG) updates.automatic() }
+            NekoTheme {
+                if (settings) {
+                    Preferences({ settings = false }, updates)
+                    return@NekoTheme
+                }
+                UpdatePrompt(updates)
+                if (browse) {
+                    Browse(library, openSaved) { browse = false }
+                    return@NekoTheme
+                }
+                if (showFeed) {
+                    key(state.folder?.uri) {
+                        Feed(state.items, state.folder!!.uri,
+                            BuildConfig.BUILD_TYPE == "benchmark" && intent.getBooleanExtra("benchmarkStart", false),
+                            { manage = true }, { touchStart }, ::visible)
+                    }
+                    return@NekoTheme
+                }
+                if (state.busy && state.folder == null && state.items.isEmpty()) {
+                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+                    return@NekoTheme
+                }
+                LibraryScreen(state, library, saving,
+                    choose = { picker.launch(state.folder?.let { Uri.parse(it.uri) }) },
+                    scan = { state.folder?.let { library.scan(Uri.parse(it.uri)) } },
+                    browse = { browse = true }, settings = { settings = true },
+                    resume = { manage = false }, open = openSaved)
+            }
+        }
+    }
+}

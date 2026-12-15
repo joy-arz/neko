@@ -1,0 +1,351 @@
+package dev.localreels.source
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.*
+import okhttp3.dnsoverhttps.DnsOverHttps
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONException
+import org.json.JSONObject
+import org.jsoup.Jsoup
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+enum class Site(val label: String, val home: String) {
+    RULE34("Rule34Video", "https://rule34video.com/"),
+    PORNHUB("Pornhub", "https://www.pornhub.com/");
+
+    fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
+
+    fun browserUrl(query: String): String = when {
+        query.isBlank() -> home
+        this == RULE34 -> Rule34.first(query).toString()
+        else -> home.toHttpUrl().newBuilder().addPathSegments("video/search")
+            .addQueryParameter("search", query).build().toString()
+    }
+
+    internal fun accepts(url: HttpUrl): Boolean =
+        url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
+            url.host.removePrefix("www.") == home.toHttpUrl().host.removePrefix("www.")
+}
+
+data class Listing(val url: String, val title: String, val details: String, val thumbnail: String? = null,
+                   val duration: String = "", val author: String = "", val published: String = "")
+data class Page(val items: List<Listing>, val next: String?, val cached: Boolean = false, val categories: List<Category> = emptyList())
+class UnsupportedPage : IOException("Unrecognized listing or access check")
+class HttpFailure(val status: Int) : IOException("HTTP $status")
+
+internal interface Adapter {
+    fun first(query: String): HttpUrl
+    fun parse(url: HttpUrl, body: String): Page
+}
+
+internal object Rule34 : Adapter {
+
+    override fun first(query: String): HttpUrl {
+        val home = Site.RULE34.home.toHttpUrl()
+        if (query.isBlank()) return home
+        return home.newBuilder().addPathSegment("search")
+            .addPathSegment(query.trim().replace(Regex("\\s+"), "-"))
+            .addPathSegment("").build()
+    }
+
+    override fun parse(url: HttpUrl, body: String) = parseListing(Site.RULE34, url.toString(), body)
+}
+
+private val video = Regex("/videos?/\\d+(?:/.*)?")
+
+fun parseListing(site: Site, address: String, body: String): Page {
+    if (!site.allows(address)) throw UnsupportedPage()
+    val url = address.toHttpUrl()
+    val doc = Jsoup.parse(body, url.toString())
+    val entries = doc.select("a[href]").mapNotNull { link ->
+        val target = link.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
+        val watch = when (site) {
+            Site.RULE34 -> video.matches(target.encodedPath)
+            Site.PORNHUB -> target.encodedPath == "/view_video.php" && !target.queryParameter("viewkey").isNullOrBlank()
+        }
+        if (!site.accepts(target) || !watch) return@mapNotNull null
+        val card = link.closest(".item, .video-item, .item-video, .videoBox, .pcVideoListItem, .thumb") ?: link
+        val title = listOf(link.attr("title"), card.selectFirst(".title")?.text(),
+            link.selectFirst("img")?.attr("alt"), link.text()).firstOrNull { !it.isNullOrBlank() }
+            ?: return@mapNotNull null
+        val img = link.selectFirst("img") ?: card.selectFirst("img")
+        val thumb = listOf("data-rd-jpg", "data-src", "data-thumb_url", "data-original", "src")
+            .mapNotNull { img?.absUrl(it) }.firstOrNull { site.mediaAllowed(it) }
+        val duration = card.selectFirst(".duration, .time, .marker-time, .var-duration")?.text().orEmpty()
+        val author = card.selectFirst(".author, .usernameWrap, .uploader, a[href*=/members/]")?.text().orEmpty()
+        val published = card.selectFirst(".date, .added, time")?.text().orEmpty()
+        Listing(target.toString(), title, listOf(duration, author, published).filter(String::isNotBlank)
+            .joinToString(" · "), thumb, duration, author, published)
+    }.distinctBy { it.url }
+    if (entries.isEmpty() && doc.select(".no-results, .list-videos .empty").isEmpty()) throw UnsupportedPage()
+    val next = doc.select("a[rel=next], link[rel=next], .pagination .next a, .pagination a.next")
+        .mapNotNull { it.absUrl("href").toHttpUrlOrNull() }
+        .firstOrNull { site.accepts(it) && it != url && it.fragment == null }
+    return Page(entries, next?.let { canonicalPage(site, it).toString() }, categories = categoryLinks(site, doc))
+}
+
+// The homepage links to /2/ but its permanent redirect advertises cleartext HTTP.
+private fun canonicalPage(site: Site, url: HttpUrl): HttpUrl {
+    if (site != Site.RULE34 || url.query != null || !Regex("/[1-9][0-9]*/").matches(url.encodedPath)) return url
+    return url.newBuilder().encodedPath("/latest-updates" + url.encodedPath).build()
+}
+
+internal object Pornhub : Adapter {
+    override fun first(query: String) = Site.PORNHUB.home.toHttpUrl().newBuilder()
+        .addPathSegments("webmasters/search").addQueryParameter("search", query)
+        .addQueryParameter("page", "1").build()
+
+    override fun parse(url: HttpUrl, body: String): Page {
+        try {
+            val data = JSONObject(body)
+            if (data.has("error")) throw UnsupportedPage()
+            val videos = data.getJSONArray("videos")
+            val categories = linkedSetOf<Category>()
+            val entries = buildList {
+                for (i in 0 until videos.length()) {
+                    val item = videos.getJSONObject(i)
+                    val target = item.optString("url").toHttpUrlOrNull() ?: continue
+                    if (!Site.PORNHUB.accepts(target) || target.encodedPath != "/view_video.php" ||
+                        target.queryParameter("viewkey").isNullOrBlank()) continue
+                    val title = item.optString("title").takeIf { it.isNotBlank() } ?: continue
+                    item.optJSONArray("categories")?.let { values ->
+                        for (index in 0 until values.length()) {
+                            val name = values.optJSONObject(index)?.optString("category") ?: values.optString(index)
+                            hubCategory(name)?.let { categories.add(it) }
+                        }
+                    }
+                    val details = listOf("duration", "author", "publish_date").map { item.optString(it) }
+                        .filter { it.isNotBlank() }.joinToString(" · ")
+                    val thumb = listOf("default_thumb", "thumb").map { item.optString(it) }
+                        .firstOrNull { Site.PORNHUB.mediaAllowed(it) }
+                    add(Listing(target.toString(), title, details, thumb, item.optString("duration"),
+                        item.optString("author"), item.optString("publish_date")))
+                }
+            }.distinctBy { it.url }
+            if (videos.length() > 0 && entries.isEmpty()) throw UnsupportedPage()
+            val page = url.queryParameter("page")?.toIntOrNull() ?: 1
+            val more = entries.isNotEmpty() && page.toLong() * videos.length() < data.optLong("total_results", Long.MAX_VALUE)
+            return Page(entries, if (more) url.newBuilder().setQueryParameter("page", (page + 1).toString()).build().toString() else null, categories = categories.toList())
+        } catch (_: JSONException) {
+            throw UnsupportedPage()
+        }
+    }
+}
+
+class WebSources internal constructor(private val client: OkHttpClient) {
+    constructor(encryptedDns: Boolean = false) : this(sourceClient(encryptedDns))
+
+    @Volatile private var lastHome: Pair<Long, Page>? = null
+
+    @Volatile private var hubHome: Pair<Long, Page>? = null
+
+    fun clearHome(site: Site) {
+        when (site) {
+            Site.RULE34 -> lastHome = null
+            Site.PORNHUB -> hubHome = null
+        }
+    }
+
+    private suspend fun ruleHome(url: HttpUrl): Page {
+        for (attempt in 0..3) {
+            try {
+                val result = Rule34.parse(url, request(url))
+                if (result.items.isNotEmpty()) lastHome = System.nanoTime() to result
+                return result
+            } catch (e: IOException) {
+                if (e !is java.net.SocketException && e !is java.io.InterruptedIOException &&
+                    e !is java.io.EOFException && e !is java.net.UnknownHostException) throw e
+                val cached = lastHome
+                if (attempt >= 1 && cached != null && System.nanoTime() - cached.first < TimeUnit.MINUTES.toNanos(30)) {
+                    return cached.second.copy(cached = true)
+                }
+                if (attempt == 3 || (attempt >= 1 && (e is java.io.InterruptedIOException ||
+                        e is java.net.UnknownHostException))) throw e
+                delay(400L shl attempt)
+            }
+        }
+        error("Retry limit")
+    }
+
+    suspend fun resolve(site: Site, listing: Listing): String = withContext(Dispatchers.IO) {
+        if (!site.allows(listing.url)) throw UnsupportedPage()
+        val html = fetch(listing.url.toHttpUrl())
+        findStream(site, listing.url, html) ?: throw UnsupportedPage()
+    }
+
+    suspend fun watch(site: Site, listing: Listing): WatchInfo = withContext(Dispatchers.IO) {
+        if (!site.allows(listing.url)) throw UnsupportedPage()
+        parseWatch(site, listing, fetch(listing.url.toHttpUrl()))
+    }
+
+    fun mediaClient(site: Site, referer: String = site.home): OkHttpClient {
+        require(site.allows(referer))
+        return restrictedMediaClient(client, site, referer)
+    }
+
+    suspend fun load(site: Site, enabled: Boolean, query: String, next: String? = null,
+        category: Category? = null, cache: CatalogCache? = null, refresh: Boolean = false
+    ): Page = withContext(Dispatchers.IO) {
+        check(enabled) { "Source disabled" }
+        require(category == null || (query.isEmpty() && category.validFor(site)))
+        require(next == null || site.allows(next))
+        val key = CatalogKey(site, query, category?.url, next)
+        val previous = cache?.read(key)
+        if (!refresh && previous?.fresh == true) return@withContext previous.page
+        try {
+            val result = loadNetwork(site, query, next, category)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!result.cached) cache?.write(key, result)
+            result
+        } catch (failure: IOException) {
+            if (previous == null || !failure.transientConnection()) throw failure
+            previous.page
+        }
+    }
+
+    suspend fun categories(site: Site, enabled: Boolean, cache: CatalogCache): List<Category> =
+        withContext(Dispatchers.IO) {
+            check(enabled)
+            val key = CatalogKey(site, "", null, "directory")
+            val previous = cache.read(key)
+            if (previous?.fresh == true) return@withContext previous.page.categories
+            try {
+                val url = site.home + if (site == Site.RULE34) "categories/" else "webmasters/categories"
+                val body = fetch(url.toHttpUrl())
+                val values = if (site == Site.RULE34) categoryLinks(site, Jsoup.parse(body, url))
+                    else hubDirectory(body)
+                if (values.isEmpty()) throw UnsupportedPage()
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                cache.write(key, Page(emptyList(), null, categories = values))
+                values
+            } catch (failure: IOException) {
+                if (previous == null || !failure.transientConnection()) throw failure
+                previous.page.categories
+            }
+        }
+
+    private suspend fun loadNetwork(site: Site, query: String, next: String?, category: Category?): Page {
+        val adapter = when (site) {
+            Site.RULE34 -> Rule34
+            Site.PORNHUB -> Pornhub
+        }
+        val url = (next ?: category?.url)?.toHttpUrlOrNull() ?: adapter.first(query)
+        require(site.accepts(url))
+        if (site == Site.RULE34 && next == null && category == null && query.isBlank()) return ruleHome(url)
+        if (site == Site.RULE34) {
+            val canonical = canonicalPage(site, url)
+            return adapter.parse(canonical, fetch(canonical))
+        }
+        val home = query.isBlank() && next == null && category == null
+        return try {
+            val result = hubListing(url, query, next == null && category == null)
+            if (home && result.items.isNotEmpty()) hubHome = System.nanoTime() to result
+            result
+        } catch (e: IOException) {
+            val previous = hubHome
+            if (!home || !e.transientConnection() || previous == null ||
+                System.nanoTime() - previous.first >= TimeUnit.MINUTES.toNanos(30)) throw e
+            previous.second.copy(cached = true)
+        }
+    }
+
+    private suspend fun hubListing(url: HttpUrl, query: String, first: Boolean): Page {
+        if (url.encodedPath != "/webmasters/search") return parseListing(Site.PORNHUB, url.toString(), fetch(url))
+        if (!first) return Pornhub.parse(url, fetch(url))
+        // A timed-out JSON request gets one bounded recovery attempt via the public listing.
+        return try {
+            Pornhub.parse(url, request(url))
+        } catch (failure: IOException) {
+            if (!failure.transientConnection()) throw failure
+            delay(400)
+            val listing = Site.PORNHUB.browserUrl(query)
+            parseListing(Site.PORNHUB, listing, request(listing.toHttpUrl()))
+        }
+    }
+
+    private fun IOException.transientConnection() = this is java.net.SocketException ||
+        this is java.net.UnknownHostException || this is java.io.InterruptedIOException || this is java.io.EOFException
+
+    private suspend fun fetch(url: HttpUrl): String {
+        return try {
+            request(url)
+        } catch (failure: IOException) {
+            if (!failure.transientConnection()) throw failure
+            delay(500)
+            request(url)
+        }
+    }
+
+    private class ListingRedirect(val target: HttpUrl) : IOException()
+
+    private suspend fun request(url: HttpUrl): String {
+        var current = url
+        repeat(3) {
+            try {
+                return requestOnce(current)
+            } catch (redirect: ListingRedirect) {
+                current = redirect.target
+            }
+        }
+        throw IOException("Listing redirect limit reached")
+    }
+
+    private suspend fun requestOnce(url: HttpUrl): String {
+        val call = client.newCall(Request.Builder().url(url).build())
+        return suspendCancellableCoroutine<String> { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val result = response.use {
+                            if (it.code == 301 || it.code == 308) {
+                                val target = it.header("Location")?.let(url::resolve)
+                                val site = Site.entries.firstOrNull { source -> source.accepts(url) }
+                                if (target != null && site?.accepts(target) == true && target != url) {
+                                    throw ListingRedirect(target)
+                                }
+                            }
+                            if (!it.isSuccessful) throw HttpFailure(it.code)
+                            val input = it.body?.source() ?: throw UnsupportedPage()
+                            if (input.request(4L * 1024 * 1024 + 1)) throw UnsupportedPage()
+                            input.readUtf8()
+                        }
+                        continuation.resume(result)
+                    } catch (e: IOException) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+            })
+        }
+    }
+}
+
+
+internal fun sourceClient(encryptedDns: Boolean): OkHttpClient {
+    val base = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+        .callTimeout(15, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            if (Site.PORNHUB.accepts(request.url)) {
+                chain.withConnectTimeout(4, TimeUnit.SECONDS).proceed(request)
+            } else chain.proceed(request)
+        }
+    if (encryptedDns) {
+        val resolver = DnsOverHttps.Builder()
+            .client(OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+                .callTimeout(6, TimeUnit.SECONDS).build())
+            .url("https://dns.google/dns-query".toHttpUrl())
+            .build()
+        base.dns(resolver)
+    }
+    return base.build()
+}

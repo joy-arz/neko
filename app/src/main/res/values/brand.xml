@@ -1,0 +1,9 @@
+<resources>
+    <color name="icon_base">#201524</color>
+    <style name="NekoTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/icon_base</item>
+        <item name="android:statusBarColor">@color/icon_base</item>
+        <item name="android:navigationBarColor">@color/icon_base</item>
+        <item name="android:colorAccent">#FF886F</item>
+    </style>
+</resources>

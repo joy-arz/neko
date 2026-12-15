@@ -1,0 +1,102 @@
+package dev.localreels.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.localreels.media.WatchRecord
+import dev.localreels.source.Listing
+import dev.localreels.source.Site
+import dev.localreels.source.WebSources
+import java.text.DateFormat
+import java.util.Date
+
+internal const val HISTORY = "History"
+internal const val LATER = "Watch Later"
+
+internal fun Listing.record(site: Site, collection: String) =
+    WatchRecord(site.name, collection, url, title, details, thumbnail, System.currentTimeMillis())
+
+@Composable
+internal fun LaterButton(site: Site, entry: Listing, added: Boolean) {
+    val app = LocalContext.current.applicationContext as LocalReelsApplication
+    TextButton(onClick = { app.updateList(site, LATER, entry, remove = added) }) {
+        Text(if (added) "Remove from Watch Later" else "+ Watch Later")
+    }
+}
+
+@Composable
+internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, web: WebSources,
+                              model: LibraryModel, openSaved: (String) -> Unit, watching: Listing?,
+                              selectVideo: (Listing?) -> Unit, close: () -> Unit) {
+    val app = LocalContext.current.applicationContext as LocalReelsApplication
+    val entries by remember(site, collection) { app.lists.entries(site.name, collection) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    var confirming by remember { mutableStateOf(false) }
+    BackHandler { close() }
+    watching?.let { entry ->
+        if (enabled) {
+            Watch(site, entry, web, model, entries.map { Listing(it.url, it.title, it.details, it.thumbnail) },
+                thumbnails(web, site), openSaved) { selectVideo(null) }
+            return
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(onClick = close) { Text("Back to Browse") }
+        TextButton(enabled = entries.isNotEmpty(), onClick = { confirming = true }) { Text("Clear list") }
+    }
+    if (confirming) AlertDialog(onDismissRequest = { confirming = false },
+        title = { Text("Clear ${site.label} $collection?") },
+        text = { Text("Local video files will stay on your phone.") },
+        confirmButton = { TextButton(onClick = {
+            app.updateList(site, collection, null)
+            confirming = false
+        }) { Text("Clear") } },
+        dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } })
+    if (!enabled) Text("Enable ${site.label} in Settings to play these videos.")
+    if (entries.isEmpty()) Text(if (collection == HISTORY) "No videos watched yet." else "No videos queued.")
+    val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(entries, key = { it.url }) { row ->
+            val item = Listing(row.url, row.title, row.details, row.thumbnail)
+            Card(onClick = { selectVideo(item) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 3)
+                    Text(date.format(Date(row.added)), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { app.updateList(site, collection, item, remove = true) }) {
+                        Text("Remove")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SaveNotice(model: LibraryModel, status: SaveStatus?, open: (String) -> Unit) {
+    if (status == null) return
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(status.message, Modifier.weight(1f), maxLines = 2)
+            if (status.running) {
+                TextButton(enabled = !status.publishing, onClick = model::cancelSave) { Text("Cancel") }
+            } else {
+                status.savedUri?.let { uri ->
+                    TextButton(onClick = { open(uri) }) { Text("Open in feed") }
+                }
+                TextButton(onClick = model::dismissSave) { Text("Dismiss") }
+            }
+        }
+        if (status.running) {
+            if (status.percent == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { status.percent / 100f }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
