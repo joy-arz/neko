@@ -31,7 +31,7 @@ Run the Android tests on a disposable emulator. Live tests are opt-in and may wr
 
 Increment versionName and versionCode in app/build.gradle.kts. Push a matching v-prefixed tag. The workflow checks the tag, runs fixture tests and lint, signs the two ARM APKs and verifies their certificate and size. Signing requires NEKO_KEYSTORE (base64 PKCS12) and NEKO_PASSWORD in GitHub Actions secrets. Local release builds read release.p12 and password from NEKO_SIGNING_DIR or ~/.config/neko.
 
-Once the private release is green, run `tools/publish.sh v0.1.0` with the matching tag and ANDROID_HOME set. This copies verified release binaries and checksums to the public download repo. This step uses the operator's local GitHub CLI session so the source workflow needs no cross-repository credential.
+Once the private release is green, run `tools/publish.sh v0.1.1` with the matching tag and ANDROID_HOME set. This copies verified release binaries and checksums to the public download repo. This step uses the operator's local GitHub CLI session so the source workflow needs no cross-repository credential.
 
 ## Current limitations
 
