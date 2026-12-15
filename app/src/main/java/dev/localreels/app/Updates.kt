@@ -48,8 +48,53 @@ internal class Updates(private val app: Application) : AndroidViewModel(app) {
         if (value) automatic()
     }
 
+    private val cachedApk get() = File(app.cacheDir, "updates/Neko.apk")
+
     fun automatic() {
-        if (enabled && System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..86400000L) checkNow()
+        if (running || ready != null) return
+        val version = prefs.getString("pendingVersion", null)
+        val digest = prefs.getString("pendingDigest", null)
+        val due = System.currentTimeMillis() - prefs.getLong("last", 0) !in 0L..86400000L
+        if (version == null || digest == null) {
+            if (enabled && due) checkNow()
+            return
+        }
+        running = true
+        viewModelScope.launch {
+            val restored = withContext(Dispatchers.IO) {
+                try {
+                    require(cachedApk.length() in 1..maxBytes)
+                    val sha = MessageDigest.getInstance("SHA-256")
+                    cachedApk.inputStream().use { input ->
+                        val buffer = ByteArray(65536)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            sha.update(buffer, 0, count)
+                        }
+                    }
+                    require(sha.digest().joinToString("") { "%02x".format(it) } == digest)
+                    verifyArchive(cachedApk, version)
+                    Upgrade(version, cachedApk)
+                } catch (_: Exception) {
+                    cachedApk.delete()
+                    prefs.edit().remove("pendingVersion").remove("pendingDigest").apply()
+                    null
+                }
+            }
+            running = false
+            if (restored != null) {
+                ready = restored
+                message = "Nekö ${restored.version} is ready."
+                prompt = prefs.getBoolean("installRequested", false)
+            }
+            if (!prompt && enabled && due) checkNow()
+        }
+    }
+
+    fun requestInstall(value: Boolean) {
+        prefs.edit().putBoolean("installRequested", value).apply()
+        prompt = value
     }
 
     fun checkNow() {
@@ -115,17 +160,24 @@ internal class Updates(private val app: Application) : AndroidViewModel(app) {
             }
             val digest = sha.digest().joinToString("") { "%02x".format(it) }
             require(asset.getString("digest") == "sha256:$digest")
-            val pm = app.packageManager
-            val installed = pm.getPackageInfo(app.packageName, PackageManager.GET_SIGNATURES)
-            val next = requireNotNull(pm.getPackageArchiveInfo(temp.path, PackageManager.GET_SIGNATURES))
-            require(next.packageName == app.packageName && next.versionName == version &&
-                next.versionCode > installed.versionCode)
-            val signatures = requireNotNull(installed.signatures)
-            require(signatures.isNotEmpty() && signatures.contentEquals(next.signatures))
+            verifyArchive(temp, version)
             val file = File(directory, "Neko.apk")
             check(temp.renameTo(file))
+            prefs.edit().putString("pendingVersion", version).putString("pendingDigest", digest)
+                .putBoolean("installRequested", false).apply()
             return Upgrade(version, file)
         } finally { temp.delete() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyArchive(temp: File, version: String) {
+        val pm = app.packageManager
+        val installed = pm.getPackageInfo(app.packageName, PackageManager.GET_SIGNATURES)
+        val next = requireNotNull(pm.getPackageArchiveInfo(temp.path, PackageManager.GET_SIGNATURES))
+        require(next.packageName == app.packageName && next.versionName == version &&
+            next.versionCode > installed.versionCode)
+        val signatures = requireNotNull(installed.signatures)
+        require(signatures.isNotEmpty() && signatures.contentEquals(next.signatures))
     }
 
     fun failedInstall() { message = "Couldn’t open the Android installer. Check your install permissions." }
@@ -150,13 +202,14 @@ private fun install(context: android.content.Context, updates: Updates) {
     val apk = updates.ready?.apk ?: return
     try {
         if (!context.packageManager.canRequestPackageInstalls()) {
+            updates.requestInstall(true)
             context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
             return
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        updates.prompt = false
+        updates.requestInstall(false)
     } catch (_: RuntimeException) { updates.failedInstall() }
 }
 
@@ -164,9 +217,9 @@ private fun install(context: android.content.Context, updates: Updates) {
 internal fun UpdatePrompt(updates: Updates) {
     val upgrade = updates.ready ?: return
     val context = LocalContext.current
-    if (updates.prompt) AlertDialog(onDismissRequest = { updates.prompt = false },
+    if (updates.prompt) AlertDialog(onDismissRequest = { updates.requestInstall(false) },
         title = { Text("Update to Nekö ${upgrade.version}?") },
         text = { Text("The download is verified. If Android asks for permission, allow installation from Nekö and tap Install again.") },
         confirmButton = { TextButton(onClick = { install(context, updates) }) { Text("Install") } },
-        dismissButton = { TextButton(onClick = { updates.prompt = false }) { Text("Later") } })
+        dismissButton = { TextButton(onClick = { updates.requestInstall(false) }) { Text("Later") } })
 }
