@@ -23,7 +23,7 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-private const val repo = "joy-arz/neko-releases"
+private const val repo = "joy-arz/neko"
 private const val maxBytes = 60L * 1024 * 1024
 
 internal data class Upgrade(val version: String, val apk: File)
