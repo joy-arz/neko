@@ -88,7 +88,10 @@ class MainActivity : ComponentActivity() {
             }
             var settings by rememberSaveable { mutableStateOf(false) }
             BackHandler(settings) { settings = false }
-            val showFeed = !settings && state.items.isNotEmpty() && !manage && !browse
+            var sharing by rememberSaveable { mutableStateOf(false) }
+            var seed by rememberSaveable { mutableStateOf<String?>(null) }
+            val nearby: (dev.localreels.media.MediaItem?) -> Unit = { seed = it?.uri; sharing = true }
+            val showFeed = !sharing && !settings && state.items.isNotEmpty() && !manage && !browse
             SideEffect { feedVisible = showFeed }
             var lastError by rememberSaveable { mutableStateOf<String?>(null) }
             LaunchedEffect(state.error) {
@@ -107,6 +110,11 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(manage) { if (manage) library.displayed() }
             LaunchedEffect(Unit) { if (!BuildConfig.DEBUG) updates.automatic() }
             NekoTheme {
+                if (sharing) {
+                    NearbyScreen(state, library, seed, choose = { picker.launch(folder?.let(Uri::parse)) },
+                        back = { sharing = false })
+                    return@NekoTheme
+                }
                 if (settings) {
                     Preferences({ settings = false }, updates)
                     return@NekoTheme
@@ -123,7 +131,7 @@ class MainActivity : ComponentActivity() {
                     key(session, folder) {
                         screens.SaveableStateProvider(feedKey) {
                             Feed(shuffled, requireNotNull(folder), true, { manage = true }, { touchStart },
-                                openBrowse = { browse = true }, initialUri = target, onVisible = ::visible)
+                                openBrowse = { browse = true }, initialUri = target, share = nearby, onVisible = ::visible)
                         }
                     }
                     return@NekoTheme
@@ -136,7 +144,7 @@ class MainActivity : ComponentActivity() {
                     choose = { picker.launch(state.folder?.let { Uri.parse(it.uri) }) },
                     scan = { state.folder?.let { library.scan(Uri.parse(it.uri)) } },
                     browse = { browse = true }, settings = { settings = true },
-                    resume = { manage = false }, open = openSaved)
+                    nearby = nearby, resume = { manage = false }, open = openSaved)
             }
         }
     }

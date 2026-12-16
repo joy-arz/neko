@@ -48,7 +48,8 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean, onLibrary: () -> Unit, gestureStart: () -> Long,
-                  openBrowse: () -> Unit = {}, initialUri: String? = null, onVisible: (Int, Boolean, Long, Long) -> Unit) {
+                  openBrowse: () -> Unit = {}, initialUri: String? = null, share: ((MediaItem) -> Unit)? = null,
+                  onVisible: (Int, Boolean, Long, Long) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("feed", Context.MODE_PRIVATE) }
     val boost = remember { prefs.getFloat("boost", 2f) }
@@ -98,7 +99,7 @@ internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean,
         Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(
             listOf(Color.Black.copy(alpha = .62f), Color.Transparent)))
             .safeDrawingPadding().padding(horizontal = 12.dp, vertical = 10.dp)) {
-            ModeBar(false, openBrowse, onLibrary)
+            ModeBar(false, openBrowse, onLibrary, share = { share?.invoke(items[selected]) })
         }
     }
 }

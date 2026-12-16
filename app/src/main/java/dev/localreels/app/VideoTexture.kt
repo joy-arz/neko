@@ -23,6 +23,7 @@ internal class VideoTexture(
     private val onFrame: () -> Unit,
     private val onError: (String) -> Unit,
     private val onProgress: (Double, Double) -> Unit,
+    private val preview: (() -> ParcelFileDescriptor)? = null,
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private val thread = HandlerThread("LocalReels playback").apply { start() }
     private val worker = Handler(thread.looper)
@@ -165,12 +166,18 @@ internal class VideoTexture(
                     player.prepare(context.applicationContext, uri, output, startSeconds)
                     return@post
                 }
-                val fd = context.contentResolver.openFileDescriptor(uri, "r")
+                val fd = preview?.invoke() ?: context.contentResolver.openFileDescriptor(uri, "r")
                     ?: error("The provider could not open this file.")
                 descriptor = fd
                 val mpv = MPVLib.create(context.applicationContext) ?: error("Could not initialize libmpv.")
                 engine = mpv
                 mpv.setOptionString("config", "no")
+                if (preview != null) {
+                    mpv.setOptionString("load-unsafe-playlists", "no")
+                    mpv.setOptionString("access-references", "no")
+                    mpv.setOptionString("cache-on-disk", "no")
+                    mpv.setOptionString("demuxer-lavf-o", "protocol_whitelist=fd,pipe")
+                }
                 mpv.setOptionString("profile", "fast")
                 mpv.setOptionString("msg-level", "all=warn")
                 mpv.setOptionString("vd-lavc-threads", "2")

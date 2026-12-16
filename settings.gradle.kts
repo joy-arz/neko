@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Neko"
 include(":app", ":media", ":source")
+include(":protocol", ":share")

@@ -73,7 +73,7 @@ internal fun Brand() {
 @Composable
 internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: SaveStatus?,
     choose: () -> Unit, scan: () -> Unit, browse: () -> Unit, settings: () -> Unit,
-    resume: () -> Unit, open: (String) -> Unit) {
+    nearby: (MediaItem?) -> Unit, resume: () -> Unit, open: (String) -> Unit) {
     val enabled = !state.busy && saving?.running != true
     val folder = state.folder
     Surface(Modifier.fillMaxSize()) {
@@ -82,6 +82,7 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                 verticalAlignment = Alignment.CenterVertically) {
                 Brand()
                 Spacer(Modifier.weight(1f))
+                TextButton(onClick = { nearby(null) }) { Text("Nearby") }
                 if (folder != null) TextButton(onClick = browse) { Text("Browse") }
                 Tool(Icons.Rounded.Settings, "Settings", settings)
             }
@@ -145,14 +146,14 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                         if (files.isEmpty() && !state.busy) Text("No matching media in this folder.")
                     }
                 }
-                items(files, key = { it.uri }) { file -> Tile(file) { open(file.uri) } }
+                items(files, key = { it.uri }) { file -> Tile(file, { nearby(file) }) { open(file.uri) } }
             }
         }
     }
 }
 
 @Composable
-private fun Tile(file: MediaItem, open: () -> Unit) {
+internal fun Tile(file: MediaItem, share: (() -> Unit)? = null, open: () -> Unit) {
     val app = LocalContext.current.applicationContext as LocalReelsApplication
     val request = remember(file.uri) {
         ImageRequest.Builder(app).data(android.net.Uri.parse(file.uri)).apply {
@@ -160,7 +161,8 @@ private fun Tile(file: MediaItem, open: () -> Unit) {
             size(360, 480)
         }.build()
     }
-    Box(Modifier.aspectRatio(.8f).clip(RoundedCornerShape(8.dp)).background(plum).clickable(onClick = open)) {
+    Box(Modifier.aspectRatio(.8f).clip(RoundedCornerShape(8.dp)).background(plum)
+        .combinedClickable(onClick = open, onLongClickLabel = "Share nearby", onLongClick = share)) {
         var failed by remember { mutableStateOf(false) }
         AsyncImage(request, file.name, app.images, Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop, onError = { failed = true })

@@ -77,23 +77,23 @@ internal fun validateVideo(file: File) {
     }
 }
 
-private fun savedDirectory(resolver: ContentResolver, tree: Uri): Uri {
+internal fun savedDirectory(resolver: ContentResolver, tree: Uri, folder: String = "Saved"): Uri {
     val id = DocumentsContract.getTreeDocumentId(tree)
     val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
     val columns = arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE)
     val cursor = resolver.query(children, columns, null, null, null) ?: throw IOException("Folder unavailable")
     cursor.use {
         while (it.moveToNext()) {
-            if (it.getString(0) != "Saved") continue
-            if (it.getString(2) != Document.MIME_TYPE_DIR) throw IOException("Saved is a file")
+            if (it.getString(0) != folder) continue
+            if (it.getString(2) != Document.MIME_TYPE_DIR) throw IOException("$folder is a file")
             return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(1))
         }
     }
     return DocumentsContract.createDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(tree, id),
-        Document.MIME_TYPE_DIR, "Saved") ?: throw IOException("Cannot create Saved")
+        Document.MIME_TYPE_DIR, folder) ?: throw IOException("Cannot create $folder")
 }
 
-private fun availableName(resolver: ContentResolver, directory: Uri, stem: String): String {
+internal fun availableName(resolver: ContentResolver, directory: Uri, stem: String, extension: String = "mp4"): String {
     val children = DocumentsContract.buildChildDocumentsUriUsingTree(
         directory, DocumentsContract.getDocumentId(directory))
     val names = HashSet<String>()
@@ -104,9 +104,9 @@ private fun availableName(resolver: ContentResolver, directory: Uri, stem: Strin
         if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
             it.extras.containsKey(DocumentsContract.EXTRA_ERROR)) throw IOException("Incomplete directory")
     }
-    var name = "$stem.mp4"
+    var name = "$stem.$extension"
     var suffix = 2
-    while (name.lowercase() in names) name = "$stem (${suffix++}).mp4"
+    while (name.lowercase() in names) name = "$stem (${suffix++}).$extension"
     return name
 }
 

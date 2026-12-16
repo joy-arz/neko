@@ -24,7 +24,7 @@ jobs:
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           grep -F "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
-          ./gradlew --no-daemon :source:testDebugUnitTest :app:lintDebug :source:lintDebug :app:assembleDebugAndroidTest
+          ./gradlew --no-daemon :protocol:test :share:lintDebug :source:testDebugUnitTest :app:lintDebug :source:lintDebug :app:assembleDebugAndroidTest
       - name: Sign and verify both architectures
         env:
           KEY_DATA: ${{ secrets.NEKO_KEYSTORE }}
@@ -49,4 +49,4 @@ jobs:
       - name: Publish signed artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Nekö $GITHUB_REF_NAME" --notes "Most phones use Neko-arm64-v8a.apk. Use Neko-armeabi-v7a.apk for 32-bit ARM. Android 8 or later. Debug builds have a different signing certificate. Nekö now shuffles the feed on open. Jump between Feed and Browse with the top switch. Includes a refreshed library and settings, AVIF decoding and fixes for photo playback."
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Nekö $GITHUB_REF_NAME" --notes "Most phones use Neko-arm64-v8a.apk. Use Neko-armeabi-v7a.apk for 32-bit ARM. Android 8 or later. Debug builds have a different signing certificate. Share photos and videos on private Wi-Fi from Library or the feed. Compare the pairing code, preview the offer and accept to save in Received. Keep Nearby open on both devices until the transfer finishes."

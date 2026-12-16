@@ -18,7 +18,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,7 +32,7 @@ internal fun Tool(icon: ImageVector, label: String, action: () -> Unit) {
 }
 
 @Composable
-internal fun ModeBar(web: Boolean, switch: () -> Unit, library: () -> Unit, sources: (() -> Unit)? = null) {
+internal fun ModeBar(web: Boolean, switch: () -> Unit, library: () -> Unit, share: (() -> Unit)? = null, sources: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         IconButton(onClick = library) {
@@ -70,7 +69,7 @@ internal fun ModeBar(web: Boolean, switch: () -> Unit, library: () -> Unit, sour
             }
         }
         if (sources != null) Tool(Icons.Rounded.Settings, "Sources", sources)
-        else Image(painterResource(R.drawable.neko), null, Modifier.size(48.dp).padding(9.dp))
+        else if (share != null) Tool(Icons.Rounded.Share, "Share nearby", share)
     }
 }
 

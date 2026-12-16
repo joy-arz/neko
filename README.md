@@ -12,6 +12,16 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 - Drag the bottom line to seek. Pinch photos to zoom. Open Library for the grid and folder controls.
 - In Browse, choose Sources to enable a website. Watch Later and history stay on the device. Saved videos go into the selected folder under Saved.
 
+## Nearby sharing
+
+Choose a writable library folder on each phone. Open **Library → Nearby**, enter a display name and turn on **Visible on Wi-Fi**. Keep both phones on the same private Wi-Fi network with Nearby open. Android 17 asks for local network access. Visibility starts off and stops when you leave Nearby or put Nekö in the background.
+
+1. Tap the feed’s share icon, long-press a library tile, or choose **Select files** in Nearby. Edit the selection to send up to 32 items.
+2. Select **Pair and send** on the receiving device’s card. If discovery is unavailable, enter the private IPv4 address and port shown on the receiving phone in **Connect by IP**.
+3. Compare the six digits on both screens in person. Cancel if they differ. Both users must confirm before file details are sent. Pairing repeats for each offer.
+4. On the receiving phone, tap a file to preview it. Back returns to the offer. Previews stream over the encrypted connection into memory. A paired receiver can read all offered bytes, so only offer files you intend to share.
+5. **Decline** closes the offer. **Accept all** saves each file under **Received** after SHA-256 verification. The library refreshes automatically. Cancelling keeps completed files. Pending offers expire after five minutes.
+
 ## Installation and updates
 
 Most phones use arm64-v8a. Use armeabi-v7a for 32-bit ARM. Debug builds and signed releases use different certificates. Preserve any local app data you need before switching from a debug installation.
@@ -23,7 +33,7 @@ The release app checks GitHub on launch at most once per day after a successful 
 Use JDK 21, Android SDK 36 and build tools 35.0.0.
 
 ```sh
-./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :source:testDebugUnitTest :app:lintDebug
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :protocol:test :share:lintDebug :source:testDebugUnitTest :app:lintDebug
 ```
 
 Run the Android tests on a disposable emulator. Live tests are opt-in and may write local history. The gesture test uses a synthetic color-bar clip.
@@ -36,4 +46,4 @@ The workflow publishes the signed APKs and SHA256SUMS.txt to this repository. In
 
 ## Current limitations
 
-Nearby sharing is planned. Live Pornhub connectivity and physical-device swipe performance remain unverified. See plan.md and the reports under tools for test scope.
+Nearby currently requires foreground use, private IPv4 Wi-Fi and seekable source files. Resume and transfer notifications are pending. Live Pornhub connectivity and physical-device swipe performance remain unverified. See plan.md and the reports under tools for test scope.

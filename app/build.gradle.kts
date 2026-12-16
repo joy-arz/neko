@@ -16,8 +16,8 @@ android {
         applicationId = "dev.localreels.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 104
-        versionName = "0.1.4"
+        versionCode = 105
+        versionName = "0.1.5"
     }
     splits {
         abi {
@@ -62,6 +62,7 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.6.1")
     implementation("androidx.media3:media3-ui:1.6.1")
     implementation(project(":source"))
+    implementation(project(":share"))
     implementation("dev.jdtech.mpv:libmpv:1.0.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.2.0")
     implementation("io.coil-kt.coil3:coil-compose:3.2.0")
