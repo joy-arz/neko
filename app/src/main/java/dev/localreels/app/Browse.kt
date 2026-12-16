@@ -1,12 +1,16 @@
 package dev.localreels.app
 
 import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -47,6 +51,51 @@ import javax.net.ssl.SSLException
 
 private val standard by lazy { WebSources() }
 private val encrypted by lazy { WebSources(encryptedDns = true) }
+
+private fun openBrowser(context: Context, site: Site, address: String): Boolean {
+    if (!site.allows(address)) return false
+    return try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
+
+@Composable
+private fun BrowserSource(site: Site) {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+    var verifying by rememberSaveable(site.name) { mutableStateOf(false) }
+    if (site.manualVerification && verifying) {
+        VerificationView(site, external = {
+            failed = !openBrowser(context, site, site.home)
+            if (failed) verifying = false
+        }, close = { verifying = false })
+        return
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.Center) {
+        Section {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SourceBadge(site, 34.dp)
+                Text(if (site.manualVerification) site.label else "${site.label} · Browser only",
+                    style = MaterialTheme.typography.headlineSmall)
+            }
+            if (site.manualVerification) {
+                Text("Complete verification inside Nekö. The site decides how long you stay verified. External browsers use separate cookies.",
+                    Modifier.padding(vertical = 12.dp))
+                Button(onClick = { verifying = true }) { Text("Verify and browse") }
+            } else {
+                Text("Use the site’s search and filters in your browser.", Modifier.padding(vertical = 12.dp))
+            }
+            TextButton(onClick = { failed = !openBrowser(context, site, site.home) }) { Text("Open in browser") }
+            if (failed) Text("No browser could open this address.", color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
 
 @Composable
 internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: () -> Unit,
@@ -97,18 +146,23 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                 SaveNotice(model, saving, openSaved)
                 if (settings) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        Text("Adult websites · 18+ only. Enable each site separately. Only the selected source loads in Browse. Site view uses browser storage on this device.")
+                        Text("Adult websites · 18+ only. Enable each site separately. Only the selected source loads in Browse.")
                         for (site in Site.entries) {
-                            ListItem(headlineContent = { Text(site.label) }, trailingContent = {
-                                Switch(enabled = !clearing, checked = enabled[site] == true, onCheckedChange = {
-                                    if (!it) {
-                                        if (saving?.site == site && saving?.running == true) model.cancelSave()
-                                        clear(listOf(site))
-                                    }
-                                    enabled[site] = it
-                                    prefs.edit().putBoolean(site.name, it).apply()
+                            ListItem(headlineContent = { Text(site.label) },
+                                leadingContent = { SourceBadge(site, 30.dp, site == selected) },
+                                supportingContent = if (site.browserOnly) ({
+                                    Text(if (site.manualVerification) "In-app verification" else "Browser only")
+                                }) else null,
+                                trailingContent = {
+                                    Switch(enabled = !clearing, checked = enabled[site] == true, onCheckedChange = {
+                                        if (!it) {
+                                            if (saving?.site == site && saving?.running == true) model.cancelSave()
+                                            clear(listOf(site))
+                                        }
+                                        enabled[site] = it
+                                        prefs.edit().putBoolean(site.name, it).apply()
+                                    })
                                 })
-                            })
                         }
                         ListItem(headlineContent = { Text("DNS over HTTPS") },
                             supportingContent = { Text("Send native listing hostnames to Google Public DNS. Site view and external browsers use their own DNS settings.") },
@@ -119,7 +173,7 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                                 })
                             })
                         HorizontalDivider()
-                        Text("Listings and thumbnails use up to 490 MB. Disabling a source clears its cache. Browser storage is separate.")
+                        Text("Disabling a source clears its listing and thumbnail cache. To clear a verification session, open the site and choose Site options → Reset session.")
                         OutlinedButton(enabled = !clearing, onClick = { clear(Site.entries) }) { Text("Clear Browse cache") }
                         if (notice.isNotEmpty()) Text(notice)
                     }
@@ -134,17 +188,29 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     var showSites by remember { mutableStateOf(false) }
                     Box(Modifier.weight(1f)) {
-                        TextButton(onClick = { showSites = true }) {
+                        OutlinedButton(onClick = { showSites = true },
+                            shape = CircleShape, border = BorderStroke(1.dp, edge),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = graphite),
+                            contentPadding = PaddingValues(start = 7.dp, end = 5.dp)) {
+                            SourceBadge(selected, 24.dp, selected = true)
+                            Spacer(Modifier.width(7.dp))
                             Text(selected.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false))
                             Icon(Icons.Rounded.ArrowDropDown, "Choose source")
                         }
                         DropdownMenu(expanded = showSites, onDismissRequest = { showSites = false }) {
                             Site.entries.forEach { site ->
-                                DropdownMenuItem(text = { Text(site.label) }, onClick = {
-                                    showSites = false
-                                    chooseSite(site)
-                                })
+                                DropdownMenuItem(
+                                    text = { Text(site.label, color = if (site == selected) orange else MaterialTheme.colorScheme.onSurface) },
+                                    leadingIcon = { SourceBadge(site, selected = site == selected) },
+                                    trailingIcon = {
+                                        if (site == selected) Icon(Icons.Rounded.Check, "Selected", tint = orange)
+                                        else if (enabled[site] != true) Icon(Icons.Rounded.Lock, "Off", Modifier.size(16.dp))
+                                    },
+                                    onClick = {
+                                        showSites = false
+                                        chooseSite(site)
+                                    })
                             }
                         }
                     }
@@ -178,6 +244,8 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                         Button(onClick = { settings = true }) { Text("Manage sources") }
                     }
                 }
+            } else if (selected.browserOnly) {
+                key(selected) { BrowserSource(selected) }
             } else key(selected) { Results(selected, doh, model, openSaved, watching) { watching = it } }
         }
     }
@@ -205,6 +273,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
     var choices by remember { mutableStateOf(emptyList<Category>()) }
     var directory by remember { mutableStateOf(false) }
     var browser by remember { mutableStateOf(false) }
+    var browserFailed by remember { mutableStateOf(false) }
     var imported by remember { mutableStateOf<Page?>(null) }
     var version by remember { mutableIntStateOf(0) }
 
@@ -219,6 +288,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
         query = term
         draft = query
         imported = null
+        browserFailed = false
         version++
     }
 
@@ -236,6 +306,12 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             version++
         })
         return
+    }
+    val siteViewLabel = if (site.usesExternalBrowser) "Open in browser" else "Site view"
+    fun openSite() {
+        if (site.usesExternalBrowser) {
+            browserFailed = !openBrowser(context, site, site.browserUrl(query))
+        } else browser = true
     }
     if (directory) CategoryDialog(site, web, app.catalog, choices, { directory = false }) {
         directory = false
@@ -276,8 +352,8 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                     is java.net.UnknownHostException -> if (doh) "Encrypted DNS lookup failed." else "DNS lookup failed."
                     is java.io.InterruptedIOException -> "Connection to ${site.label} timed out."
                     is SSLException -> "Secure connection failed. Check your network and device clock."
-                    is HttpFailure -> "Site returned HTTP ${e.status}. Try Site view."
-                    is UnsupportedPage -> "Listing unavailable. Open Site view and check for prompts."
+                    is HttpFailure -> "Site returned HTTP ${e.status}."
+                    is UnsupportedPage -> "Listing unavailable. Check for prompts in ${if (site.usesExternalBrowser) "your browser" else "Site view"}."
                     else -> "Cannot reach ${site.label}. Check your connection."
                 }
             } finally {
@@ -341,8 +417,8 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                     period = WindowFilter.ANY
                     restart(null, "")
                 } }
-                if (site != Site.EROME) item { Choice(category?.title ?: if (site == Site.REDGIFS) "Trending tags" else "Categories", category != null) { directory = true } }
-                item { TextButton(onClick = { browser = true }) { Text("Site view") } }
+                if (site.hasCategories) item { Choice(category?.title ?: if (site == Site.REDGIFS) "Trending tags" else "Categories", category != null) { directory = true } }
+                item { TextButton(onClick = { openSite() }) { Text(siteViewLabel) } }
                 items(choices.filter { it != category }.take(12), key = { it.url }) { option ->
                     Choice(option.title, false) { restart(option, "") }
                 }
@@ -350,9 +426,13 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             if (imported != null || pages.cached) Text(if (imported != null) "Imported links" else "Cached results",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             if (loading && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (browserFailed) Text("No browser could open this address.", color = MaterialTheme.colorScheme.error)
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)
-                Button(onClick = { if (retryRefresh) refresh() else { loading = true; request++ } }, enabled = !loading) { Text("Retry") }
+                Row {
+                    Button(onClick = { if (retryRefresh) refresh() else { loading = true; request++ } }, enabled = !loading) { Text("Retry") }
+                    TextButton(onClick = { openSite() }) { Text(siteViewLabel) }
+                }
             }
             if (!loading && error == null && pages.items.isEmpty()) Text("No results")
             val results: @Composable () -> Unit = {

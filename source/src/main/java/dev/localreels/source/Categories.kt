@@ -19,6 +19,7 @@ data class Category(val title: String, val url: String) {
                 "/video", "/video/" -> target.queryParameter("c")?.toIntOrNull() != null
                 else -> false
             }
+            else -> false
         }
     }
 }

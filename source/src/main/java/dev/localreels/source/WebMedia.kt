@@ -19,6 +19,7 @@ internal fun Site.mediaAllowed(raw: String): Boolean {
         Site.KINGBOKEP -> url.host == "assets.kingbokep.video" || url.host == "stream.kingbokep.video"
         Site.KANTOTPLUS -> url.host == "pinaysource.xyz"
         Site.PORNHUB -> url.host.endsWith(".phncdn.com")
+        else -> false
     }
 }
 

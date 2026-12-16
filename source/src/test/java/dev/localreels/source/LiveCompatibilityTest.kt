@@ -10,7 +10,7 @@ class LiveCompatibilityTest {
         assumeTrue(System.getenv("LOCAL_REELS_LIVE") == "1")
         val failures = mutableListOf<String>()
         val web = WebSources(encryptedDns = true)
-        for (site in Site.entries) {
+        for (site in Site.entries.filterNot { it.usesExternalBrowser }) {
             // Use terms with more than one page on each source.
             val term = when (site) {
                 Site.KINGBOKEP -> "ai"

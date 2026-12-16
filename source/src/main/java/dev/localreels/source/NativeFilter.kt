@@ -18,7 +18,9 @@ enum class NativeOrder(val label: String, val rule: String?, val hub: String?) {
         Site.PORNHUB -> hub != null
         Site.KINGBOKEP -> searching && this == NEW
         Site.KANTOTPLUS -> this == NEW || this == RANDOM
+        else -> false
     }
+
 }
 
 enum class WindowFilter(val label: String, val key: String?) {

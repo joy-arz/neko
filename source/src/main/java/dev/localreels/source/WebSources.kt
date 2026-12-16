@@ -17,17 +17,25 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-enum class Site(val label: String, val home: String) {
+enum class Site(val label: String, val home: String, val browserOnly: Boolean = false) {
     RULE34("Rule34Video", "https://rule34video.com/"),
     PORNHUB("Pornhub", "https://www.pornhub.com/"),
     KINGBOKEP("KingBokep", "https://kingbokep.tv/"),
     KANTOTPLUS("KantotPlus · PinayHunter", "https://pinayhunter.org/"),
     REDGIFS("RedGIFs", "https://www.redgifs.com/"),
-    EROME("EroMe", "https://www.erome.com/");
+    EROME("EroMe", "https://www.erome.com/"),
+    BOKEPMUN("Bokepmun", "https://bokepmun.in/", browserOnly = true),
+    FAPCAT("FapCat", "https://fapcat.com/", browserOnly = true),
+    MISSAV("MissAV", "https://missav.ws/", browserOnly = true),
+    PINAYUM("Pinayum", "https://pinayum.cx/", browserOnly = true);
 
     fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
 
+    val hasCategories: Boolean get() = this != EROME && !browserOnly
+    val usesExternalBrowser: Boolean get() = browserOnly
+
     fun browserUrl(query: String): String = when {
+        browserOnly -> home
         this == EROME -> Erome.first(query).toString()
         this == REDGIFS -> RedGifs.search(query).toString()
         query.isBlank() -> home
@@ -71,6 +79,7 @@ private val video = Regex("/videos?/\\d+(?:/.*)?")
 fun parseListing(site: Site, address: String, body: String): Page {
     if (!site.allows(address)) throw UnsupportedPage()
     val url = address.toHttpUrl()
+    if (site.browserOnly) throw UnsupportedPage()
     if (site == Site.EROME) return Erome.parse(url, body)
     if (site == Site.KINGBOKEP || site == Site.KANTOTPLUS) return AdditionalSources(site).parse(url, body)
     val doc = Jsoup.parse(body, url.toString())
@@ -82,6 +91,7 @@ fun parseListing(site: Site, address: String, body: String): Page {
             Site.RULE34 -> video.matches(target.encodedPath)
             Site.KINGBOKEP, Site.KANTOTPLUS -> site.videoPath(target)
             Site.PORNHUB -> target.encodedPath == "/view_video.php" && !target.queryParameter("viewkey").isNullOrBlank()
+            else -> false
         }
         if (!site.accepts(target) || !watch) return@mapNotNull null
         val card = link.closest(".item, .video-item, .item-video, .videoBox, .pcVideoListItem, .thumb") ?: link
@@ -165,7 +175,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             Site.RULE34 -> lastHome = null
             Site.PORNHUB -> hubHome = null
             Site.REDGIFS -> red.clear()
-            Site.KINGBOKEP, Site.KANTOTPLUS, Site.EROME -> Unit
+            else -> Unit
         }
     }
 
@@ -191,14 +201,14 @@ class WebSources internal constructor(private val client: OkHttpClient) {
     }
 
     suspend fun resolve(site: Site, listing: Listing): String = withContext(Dispatchers.IO) {
-        if (!site.allows(listing.url)) throw UnsupportedPage()
+        if (site.browserOnly || !site.allows(listing.url)) throw UnsupportedPage()
         if (site == Site.EROME || site == Site.REDGIFS) return@withContext watch(site, listing).stream
         val html = fetch(listing.url.toHttpUrl())
         findStream(site, listing.url, html) ?: throw UnsupportedPage()
     }
 
     suspend fun watch(site: Site, listing: Listing): WatchInfo = withContext(Dispatchers.IO) {
-        if (!site.allows(listing.url)) throw UnsupportedPage()
+        if (site.browserOnly || !site.allows(listing.url)) throw UnsupportedPage()
         when (site) {
             Site.REDGIFS -> red.watch(listing)
             Site.EROME -> Erome.watch(listing, fetch(listing.url.toHttpUrl()))
@@ -216,6 +226,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         filter: NativeFilter = NativeFilter()
     ): Page = withContext(Dispatchers.IO) {
         check(enabled) { "Source disabled" }
+        if (site.browserOnly) throw UnsupportedPage()
         require(category == null || (query.isEmpty() && category.validFor(site)))
         require(next == null || site.allows(next))
         val cursor = if (filter.active) "filter/${filter.order}/${filter.window}/${next.orEmpty()}" else next
@@ -240,7 +251,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             val previous = cache.read(key)
             if (previous?.fresh == true) return@withContext previous.page.categories
             try {
-                if (site == Site.EROME) return@withContext emptyList()
+                if (!site.hasCategories) return@withContext emptyList()
                 val values = if (site == Site.REDGIFS) red.directory() else {
                     val url = site.home + when (site) {
                         Site.PORNHUB -> "webmasters/categories"
@@ -267,6 +278,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             Site.RULE34 -> Rule34
             Site.PORNHUB -> Pornhub
             Site.KINGBOKEP, Site.KANTOTPLUS -> AdditionalSources(site)
+            else -> throw UnsupportedPage()
         }
         val base = (next ?: category?.url)?.toHttpUrlOrNull() ?: adapter.first(query)
         val url = filter.apply(site, if (site == Site.RULE34) canonicalPage(site, base) else base)
