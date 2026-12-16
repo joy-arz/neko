@@ -31,6 +31,7 @@ internal data class Favorite(@PrimaryKey val uri: String)
 internal abstract class LibraryDao {
     @Query("SELECT uri FROM Favorite") abstract fun favorites(): Flow<List<String>>
     @Query("DELETE FROM Favorite WHERE uri = :uri") abstract suspend fun unmark(uri: String): Int
+    @Insert(onConflict = OnConflictStrategy.IGNORE) abstract suspend fun restore(items: List<Favorite>)
     @Insert abstract suspend fun mark(item: Favorite)
 
     @Transaction
@@ -42,6 +43,7 @@ internal abstract class LibraryDao {
     @Query("SELECT * FROM MediaItem ORDER BY relativePath COLLATE NOCASE, uri")
     abstract suspend fun items(): List<MediaItem>
     @Query("DELETE FROM MediaItem") abstract suspend fun clear()
+    @Upsert abstract suspend fun index(item: MediaItem)
     @Insert abstract suspend fun insert(items: List<MediaItem>)
     @Insert(onConflict = OnConflictStrategy.REPLACE) abstract suspend fun select(folder: Folder)
 
@@ -64,6 +66,8 @@ class Library(context: Context) {
     private val database = Room.databaseBuilder(context.applicationContext, LibraryDb::class.java, "library.db").build()
     private val dao = database.library()
 
+    suspend fun index(item: MediaItem) = dao.index(item)
+    suspend fun restoreFavorites(uris: List<String>) = dao.restore(uris.distinct().map(::Favorite))
     suspend fun folder() = dao.folder()
     suspend fun items() = dao.items()
     fun favorites() = dao.favorites()

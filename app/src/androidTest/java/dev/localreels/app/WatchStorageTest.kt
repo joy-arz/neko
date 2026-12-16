@@ -54,6 +54,50 @@ class WatchStorageTest {
         }
     }
 
+    @Test fun batchWithInterruptedExport() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("saveFixtures") == "true")
+        val model = LibraryModel(app)
+        model.displayed()
+        runBlocking {
+            val state = withTimeout(60000) { model.state.first { !it.busy } }
+            val tree = requireNotNull(state.folder)
+            check(tree.name == "M4SaveTest")
+            val id = UUID.randomUUID().toString()
+            val site = Site.RULE34
+            val clips = List(50) { Listing(site.home + id + it, "Batch $id", "Fixture") }
+            val bytes = driver.context.assets.open("bars.mp4").use { it.readBytes() }
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                    .message("OK").body(bytes.toResponseBody()).build()
+            }.build()
+            val stream = "https://example.invalid/fixture.mp4" to client
+            val pending = CompletableDeferred<Unit>()
+            driver.runOnMainSync {
+                model.enqueue(site, clips) {
+                    if (it == clips[1]) {
+                        pending.complete(Unit)
+                        awaitCancellation()
+                    }
+                    stream
+                }
+            }
+            withTimeout(30000) { pending.await() }
+            driver.runOnMainSync { model.cancelSave() }
+            withTimeout(10000) { model.saving.first { it?.running == false } }
+            val before = app.lists.jobs(tree.uri).first().filter { it.url.startsWith(site.home + id) }
+            check(before.size == 50 && before.count { it.phase == "Saved" } == 1)
+            val calls = java.util.concurrent.atomic.AtomicInteger()
+            driver.runOnMainSync { model.enqueue(site, clips) { calls.incrementAndGet(); stream } }
+            val done = withTimeout(180000) { model.saving.first { it?.running == false } }
+            check(calls.get() == 49) { done.toString() }
+            val saved = app.lists.jobs(tree.uri).first().filter { it.url.startsWith(site.home + id) }
+            check(saved.size == 50 && saved.all { it.phase == "Saved" }) { done.toString() }
+            check(saved.map { it.uri }.toSet().size == 50)
+            check(model.state.value.items.size == state.items.size + 50)
+            check(app.library.items().size == state.items.size + 50)
+        }
+    }
+
     @Test fun saveBothToTestTree() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("saveFixtures") == "true")
         val model = LibraryModel(app)
@@ -96,7 +140,7 @@ class WatchStorageTest {
                     val duplicate = withTimeout(30000) { model.saving.first { it != null && !it.running } }!!
                     val items = model.state.value.items
                     check(items.any { it.uri == saved.uri })
-                    check(items.any { it.uri == duplicate.savedUri && it.name == "${entry.title} (2).mp4" })
+                    check(duplicate.savedUri == saved.uri && items.count { it.uri == saved.uri } == 1)
                     driver.runOnMainSync {
                         model.save(site, entry, url, media)
                         model.cancelSave()

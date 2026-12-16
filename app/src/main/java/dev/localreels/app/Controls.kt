@@ -43,7 +43,7 @@ internal fun ModeBar(web: Boolean, switch: () -> Unit, library: () -> Unit, shar
         IconButton(onClick = library) {
             Box(Modifier.size(40.dp).background(graphite.copy(.96f), CircleShape)
                 .border(1.dp, Color.White.copy(.16f), CircleShape), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(19.dp).semantics { contentDescription = "Library" }) {
+                Canvas(Modifier.size(19.dp).semantics { contentDescription = "On device" }) {
                     val edge = size.width * .43f
                     for (x in 0..1) for (y in 0..1) drawRoundRect(Color.White,
                         Offset(x * (size.width-edge), y * (size.height-edge)), Size(edge, edge),

@@ -106,7 +106,30 @@ internal suspend fun receiveFiles(app: LocalReelsApplication, tree: Uri, wire: W
         val stem = clean(file.name.substringBeforeLast('.'))
         val partial = File(work, "${file.id}.partial")
         val receipt = File(work, "${file.id}.uri")
-        val existing = if (receipt.exists()) Uri.parse(receipt.readText()) else null
+        val needed = (file.size - partial.length()).coerceAtLeast(0L)
+        val available = work.usableSpace
+        if (available > 0 && needed > available) throw IOException("Insufficient temporary storage")
+        val intent = File(work, "${file.id}.publishing")
+        val existing = if (receipt.exists()) Uri.parse(receipt.readText()) else if (intent.isFile) {
+            // A process may have died after rename and before the receipt write.
+            // The peer digest below must still match before a candidate is reused.
+            val expectedName = intent.readText()
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(directory,
+                DocumentsContract.getDocumentId(directory))
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            requireNotNull(resolver.query(children, columns, null, null, null)).use { cursor ->
+                var found: Uri? = null
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(0) == expectedName) {
+                        check(found == null)
+                        found = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(1))
+                    }
+                }
+                check(!cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING) &&
+                    !cursor.extras.containsKey(DocumentsContract.EXTRA_ERROR))
+                found?.also { receipt.writeText(it.toString()) }
+            }
+        } else null
         if (existing != null && !partial.exists() && wire.peerSupportsResume) {
             try {
                 requireNotNull(resolver.openInputStream(existing)).use { input ->
@@ -196,10 +219,12 @@ internal suspend fun receiveFiles(app: LocalReelsApplication, tree: Uri, wire: W
             check(MessageDigest.isEqual(expected, hash.digest()))
             val name = availableName(resolver, directory, stem, suffix)
             currentCoroutineContext().ensureActive()
+            intent.writeText(name)
             val saved = requireNotNull(DocumentsContract.renameDocument(resolver, temp, name))
             renamed = true
             published()
             receipt.writeText(saved.toString())
+            intent.delete()
             partial.delete()
         } finally {
             if (!renamed) runCatching { DocumentsContract.deleteDocument(resolver, temp) }

@@ -15,10 +15,7 @@ import dev.localreels.source.CatalogCache
 import dev.localreels.source.Site
 import dev.localreels.source.WebSources
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.*
 
 internal const val MAX_WEB_DOWNLOAD_BATCH = 50
 private const val BATCH_CLIP_TIMEOUT_MS = 5 * 60 * 1000L
@@ -28,7 +25,9 @@ data class LibraryState(
     val items: List<MediaItem> = emptyList(),
     val busy: Boolean = true,
     val error: String? = null,
-)
+) {
+    val byUri by lazy { items.associateBy { it.uri } }
+}
 
 class LocalReelsApplication : Application() {
     val nearby by lazy { dev.localreels.share.Nearby(this) }
@@ -37,7 +36,16 @@ class LocalReelsApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        maintenance.launch { prunePartials() }
+        maintenance.launch {
+            prunePartials()
+            try {
+                lists.expirePickers(System.currentTimeMillis() - 86_400_000L)
+            } catch (_: android.database.SQLException) {
+                listError.value = "Download storage unavailable."
+            }
+            cacheDir.listFiles()?.filter { it.name.startsWith("web-export-") && it.extension == "mp4" &&
+                it.lastModified() < System.currentTimeMillis() - 3600000 }?.forEach { it.delete() }
+        }
     }
 
     val images by lazy {
@@ -52,20 +60,50 @@ class LocalReelsApplication : Application() {
         }.build()
     }
     val lists by lazy { watchLists(this) }
+    val memberships by lazy {
+        Site.entries.associateWith { site ->
+            lists.bySite(site.name).map { rows -> rows.groupBy({ it.url }, { it.collection }) }
+                .stateIn(maintenance, SharingStarted.WhileSubscribed(5000), null)
+        }
+    }
     val library by lazy { Library(this) }
     val catalog by lazy { CatalogCache(cacheDir.resolve("web/catalog")) }
     private val thumbnails = Site.entries.associateWith { site ->
         lazy {
             coil3.disk.DiskCache.Builder()
                 .directory(cacheDir.resolve("web/images/${site.name}").toOkioPath())
-                .maxSizeBytes(235_000_000L).build()
+                .maxSizeBytes(320_000_000L / Site.entries.size).build()
         }
     }
     fun thumbnailCache(site: Site) = thumbnails.getValue(site).value
 
     private val maintenance = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val listError = MutableStateFlow<String?>(null)
+    val privateMode = MutableStateFlow(false)
+    val historyAllowed get() = !privateMode.value && getSharedPreferences("sites", MODE_PRIVATE).getBoolean("history", true)
+    private val writes = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    fun editLists(action: suspend () -> Unit) {
+        writes.launch {
+            lock.lock()
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                listError.value = "Couldn’t save changes. Check storage and try again."
+            } finally {
+                lock.unlock()
+            }
+        }
+    }
+
     fun updateList(site: Site, collection: String, entry: Listing?, remove: Boolean = false) {
-        maintenance.launch {
+        editLists {
+            if (collection == HISTORY) {
+                if (entry == null || remove) lists.erasePoint(site.name, entry?.url)
+                else if (!historyAllowed) return@editLists
+            }
             when {
                 entry == null -> lists.clear(site.name, collection)
                 remove -> lists.remove(site.name, collection, entry.url)
@@ -102,6 +140,9 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    internal val catalogs = object : LinkedHashMap<Site, ResultSnapshot>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Site, ResultSnapshot>?) = size > 3
+    }
     private val displayed = CompletableDeferred<Unit>()
 
     fun displayed() { displayed.complete(Unit) }
@@ -143,7 +184,9 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                     release(Uri.parse(previous.uri))
                     dismissSave()
                 }
-                mutable.value = LibraryState(folder, library.items())
+                val items = library.items()
+                mutable.value = LibraryState(folder, items)
+                getApplication<LocalReelsApplication>().recoverDownloads(folder.uri, items)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -183,161 +226,129 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     }
     fun dismissSave() { if (saveState.value?.running == false) saveState.value = null }
 
-    internal fun save(site: Site, entry: Listing, stream: String, client: OkHttpClient) {
-        val status = SaveStatus(site, entry, "Saving video")
-        val tree = startSave(status) ?: return
-        job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                val result = saveClip(site, entry, tree, source = { stream to client },
-                    progress = { saveState.value = status.copy(percent = it) },
-                    publishing = {
-                        saveState.value = status.copy(message = "Adding to library", publishing = true)
-                    })
-                saveState.value = when (result) {
-                    is ClipSave.Saved -> status.copy(message = "Saved to ${result.item.relativePath}",
-                        running = false, savedUri = result.item.uri)
-                    ClipSave.NeedsRescan -> status.copy(
-                        message = "File saved. Rescan the library to update the feed.", running = false)
-                    is ClipSave.Failed -> status.copy(message = if (result.lostAccess)
-                        "Write access lost. Choose the folder again."
-                    else "Save failed. Check the connection, available space and folder permissions.", running = false)
-                }
-            } catch (cancelled: CancellationException) {
-                saveState.value = status.copy(message = "Save cancelled.", running = false)
-                throw cancelled
-            }
-        }
-    }
+    internal fun save(site: Site, entry: Listing, stream: String, client: OkHttpClient) =
+        enqueue(site, listOf(entry)) { stream to client }
 
-    /** Starts a single queue of explicitly confirmed clips in the current writable folder. */
-    internal fun saveBatch(site: Site, entries: List<Listing>, web: WebSources) {
-        if (saving.value?.running == true || mutable.value.busy) return
-        val queue = webDownloadQueue(entries)
-        val first = queue.firstOrNull() ?: return
-        val status = SaveStatus(site, first, "Checking for saved videos…")
-        if (queue.size > MAX_WEB_DOWNLOAD_BATCH) {
-            saveState.value = status.copy(message = "Select up to $MAX_WEB_DOWNLOAD_BATCH videos per batch.",
-                running = false)
+    internal fun saveBatch(site: Site, entries: List<Listing>, web: WebSources) =
+        enqueue(site, webDownloadQueue(entries)) { web.resolve(site, it) to web.mediaClient(site, it.url) }
+
+    internal fun enqueue(site: Site, queue: List<Listing>, source: suspend (Listing) -> Pair<String, OkHttpClient>) {
+        if (queue.isEmpty() || saving.value?.running == true || mutable.value.busy) return
+        val status = SaveStatus(site, queue.first(), "Checking downloads…")
+        val tree = mutable.value.folder?.uri
+        if (queue.size > MAX_WEB_DOWNLOAD_BATCH || tree == null || !writable(tree)) {
+            saveState.value = status.copy(message = if (queue.size > MAX_WEB_DOWNLOAD_BATCH)
+                "Select up to $MAX_WEB_DOWNLOAD_BATCH videos." else "Choose a writable library folder.", running = false)
             return
         }
-        val tree = startSave(status) ?: return
+        saveState.value = status
         job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val app = getApplication<LocalReelsApplication>()
             var saved = 0
             var skipped = 0
             var failed = 0
-            var rescan = 0
-            fun finish(prefix: String = "") {
-                val remaining = queue.size - saved - skipped - failed
-                val summary = buildList {
-                    add("Saved $saved")
-                    add("Already saved $skipped")
-                    add("Failed $failed")
-                    if (remaining > 0) add("Unfinished $remaining")
-                    if (rescan > 0) add("Rescan for $rescan")
-                }.joinToString(" · ")
-                saveState.value = status.copy(message = prefix + summary, running = false)
-            }
+            var last: MediaItem? = null
+            val single = queue.size == 1
             try {
-                val records = getApplication<LocalReelsApplication>().lists.entries(site.name, DOWNLOADS).first()
-                val indexed = mutable.value.items.filter { it.video }.mapTo(hashSetOf()) { it.uri }
-                val downloaded = records.filter { it.localUri?.let(indexed::contains) == true }
-                    .mapTo(hashSetOf()) { it.url }
-                for ((index, entry) in queue.withIndex()) {
-                    ensureActive()
-                    if (entry.url in downloaded) {
-                        skipped++
-                        continue
-                    }
-                    if (!writable(tree.toString())) {
-                        finish("Write access lost. ")
-                        return@launch
-                    }
-                    val position = "${index + 1}/${queue.size}"
-                    val current = status.copy(entry = entry, message = "Preparing video $position…")
-                    saveState.value = current
-                    val result = saveClip(site, entry, tree, timeoutMillis = BATCH_CLIP_TIMEOUT_MS,
-                        source = { web.resolve(site, entry) to web.mediaClient(site, entry.url) },
-                        progress = { saveState.value = current.copy(message = "Saving video $position", percent = it) },
-                        // Cancel stops the queue, but a file already being published is finished safely.
-                        publishing = { saveState.value = current.copy(message = "Adding video $position to library") })
-                    when (result) {
-                        is ClipSave.Saved -> saved++
-                        ClipSave.NeedsRescan -> {
-                            saved++
-                            rescan++
-                        }
-                        is ClipSave.Failed -> {
+                val known = app.lists.jobs(tree).first().filter { it.source == site.name }.associateBy { it.url }
+                val legacy = app.lists.entries(site.name, DOWNLOADS).first().associateBy { it.url }
+                val indexed = withContext(Dispatchers.Default) { mutable.value.byUri }
+                val now = System.currentTimeMillis()
+                val pending = queue.mapIndexedNotNull { index, entry ->
+                    val old = known[entry.url]
+                    val item = indexed[old?.uri ?: legacy[entry.url]?.localUri]
+                    when {
+                        old?.digest != null && old.phase != "Saved" -> {
                             failed++
-                            if (result.lostAccess) {
-                                finish("Write access lost. ")
-                                return@launch
-                            }
+                            null
                         }
+                        item != null -> {
+                            app.lists.put(entry.record(site, DOWNLOADS).copy(localUri = item.uri))
+                            skipped++
+                            last = item
+                            null
+                        }
+                        else -> Download(tree, site.name, entry.url, entry.title, entry.details, entry.thumbnail, now + index)
+                    }
+                }
+                app.lists.journal(pending)
+                val directory = BatchDirectory()
+                for ((index, row) in pending.withIndex()) {
+                    ensureActive()
+                    val current = status.copy(entry = row.listing(), message = "Saving ${index + 1}/${pending.size}")
+                    saveState.value = current
+                    val result = saveClip(row, directory, { source(current.entry) },
+                        { saveState.value = current.copy(percent = it) },
+                        { saveState.value = current.copy(message = "Verifying copy…") })
+                    if (result == null) failed++ else {
+                        saved++
+                        last = result
                     }
                 }
                 ensureActive()
-                finish()
+                val message = when {
+                    single && failed > 0 -> "Save incomplete. Check Downloads for recovery."
+                    single && skipped > 0 -> "Already saved"
+                    single -> "Saved to ${last?.relativePath}"
+                    else -> "Saved $saved · Already saved $skipped · Failed $failed"
+                }
+                saveState.value = status.copy(message = message, running = false, savedUri = if (single) last?.uri else null)
             } catch (cancelled: CancellationException) {
-                finish("Stopped. ")
+                saveState.value = status.copy(message = "Save cancelled.", running = false)
                 throw cancelled
             } catch (_: Exception) {
-                finish(if (saved + skipped + failed == 0) "Couldn’t check saved videos. " else "Batch interrupted. ")
+                saveState.value = status.copy(message = "Download interrupted. Check storage and retry in Downloads.", running = false)
             }
         }
     }
 
-    private fun startSave(status: SaveStatus): Uri? {
-        if (saving.value?.running == true || mutable.value.busy) return null
-        val folder = mutable.value.folder
-        if (folder == null || !writable(folder.uri)) {
-            saveState.value = status.copy(message = "Choose a writable library folder.", running = false)
-            return null
-        }
-        saveState.value = status
-        return Uri.parse(folder.uri)
-    }
-
-    private sealed interface ClipSave {
-        data class Saved(val item: MediaItem) : ClipSave
-        data class Failed(val lostAccess: Boolean = false) : ClipSave
-        data object NeedsRescan : ClipSave
-    }
-
-    private suspend fun saveClip(site: Site, entry: Listing, tree: Uri, timeoutMillis: Long? = null,
-                                 source: suspend () -> Pair<String, OkHttpClient>,
-                                 progress: (Int) -> Unit, publishing: () -> Unit): ClipSave {
+    private suspend fun saveClip(initial: Download, directory: BatchDirectory, source: suspend () -> Pair<String, OkHttpClient>,
+                                 progress: (Int) -> Unit, publishing: () -> Unit): MediaItem? {
         val app = getApplication<LocalReelsApplication>()
         var staged: File? = null
-        var published: Uri? = null
+        var row = initial.copy(phase = "Exporting")
+        val folder = sourceDownloadFolder(Site.valueOf(row.source))
         try {
-            suspend fun export() {
+            app.lists.journal(listOf(row))
+            val exported = withTimeoutOrNull(BATCH_CLIP_TIMEOUT_MS) {
                 val (stream, client) = source()
                 val file = withContext(Dispatchers.IO) {
                     File.createTempFile("web-export-", ".mp4", app.cacheDir).also { staged = it }
                 }
                 exportVideo(app, stream, client, file, progress)
-            }
-            if (timeoutMillis == null) export()
-            else if (withTimeoutOrNull(timeoutMillis) { export() } == null) return ClipSave.Failed()
-            currentCoroutineContext().ensureActive()
+                file
+            } ?: throw java.io.IOException("Export timeout")
             publishing()
-            return withContext(NonCancellable) {
-                withContext(Dispatchers.IO) {
-                    published = publishVideo(resolver, tree, entry.title, checkNotNull(staged),
-                        folder = sourceDownloadFolder(site))
-                    library.scan(tree)
+            val item = withContext(Dispatchers.IO) {
+                val uri = publishVideo(resolver, Uri.parse(row.tree), row.title, exported, folder, directory) { temp, name, digest ->
+                    row = row.copy(phase = "Publishing", temp = temp.toString(), name = name, digest = digest)
+                    app.lists.journal(listOf(row))
                 }
-                val items = library.items()
-                mutable.value = mutable.value.copy(items = items)
-                val saved = items.first { it.uri == published.toString() && it.video }
-                app.lists.put(entry.record(site, DOWNLOADS).copy(localUri = saved.uri))
-                ClipSave.Saved(saved)
+                withContext(NonCancellable) {
+                    row = row.copy(uri = uri.toString())
+                    app.lists.journal(listOf(row))
+                    resolver.videoMetadata(uri, folder).also {
+                        directory.names?.add(it.name.lowercase())
+                        app.completeDownload(row, it)
+                    }
+                }
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
+            mutable.value = withContext(Dispatchers.Default) {
+                val previous = mutable.value
+                previous.copy(items = previous.items.filterNot { it.uri == item.uri } + item)
+            }
+            return item
         } catch (failure: Exception) {
-            return if (published != null) ClipSave.NeedsRescan
-                else ClipSave.Failed(lostAccess = failure is SecurityException)
+            withContext(NonCancellable) {
+                try {
+                    if (row.digest == null) app.lists.journal(listOf(row.copy(
+                        phase = if (failure is CancellationException) "Interrupted" else "Failed", temp = null)))
+                } catch (_: android.database.SQLException) {
+                    // The last committed checkpoint remains recoverable.
+                }
+            }
+            if (failure is CancellationException) throw failure
+            return null
         } finally {
             staged?.delete()
         }

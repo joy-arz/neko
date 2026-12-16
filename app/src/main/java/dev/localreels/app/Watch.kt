@@ -30,8 +30,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -130,7 +128,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
     val downloads by remember(site) { app.lists.entries(site.name, DOWNLOADS) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val saved = remember(downloads, library.items) {
-        val indexed = library.items.filter { it.video }.mapTo(hashSetOf()) { it.uri }
+        val indexed = library.byUri.keys
         downloads.mapNotNull { row -> row.localUri?.takeIf(indexed::contains)?.let { row.url to it } }.toMap()
     }
     val folder = library.folder
@@ -141,16 +139,8 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
     var failure by remember(attempt) { mutableStateOf<String?>(null) }
     val entry = info?.entry ?: visit.entry
     val url = info?.stream
-    val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { tree ->
-        if (tree != null && url != null) model.scan(tree) { model.save(site, entry, url, media) }
-    }
+    val destination = LocalDestination.current
     var chooseAlbum by remember { mutableStateOf(false) }
-    var pendingBatch by remember { mutableStateOf<List<Listing>?>(null) }
-    val batchPicker = rememberLauncherForActivityResult(OpenDocumentTree()) { tree ->
-        val selected = pendingBatch
-        pendingBatch = null
-        if (tree != null && selected != null) model.scan(tree) { model.saveBatch(site, selected, web) }
-    }
     // Only use the EroMe album parser's clip list, never the recommendation fallback.
     val album = remember(site, info) {
         val page = info
@@ -162,14 +152,18 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
             canDownload, dismiss = { chooseAlbum = false }) { selected ->
             chooseAlbum = false
             if (writable) model.saveBatch(site, selected, web)
-            else {
-                pendingBatch = selected
-                batchPicker.launch(folder?.uri?.let(Uri::parse))
-            }
+            else destination(site, selected)
         }
     }
     LaunchedEffect(visit, attempt) {
         try {
+            if (visit.position == 0L && app.historyAllowed) {
+                try {
+                    visit.position = app.lists.position(site.name, visit.entry.url) ?: 0L
+                } catch (_: android.database.SQLException) {
+                    app.listError.value = "Playback history unavailable."
+                }
+            }
             info = web.watch(site, visit.entry)
         } catch (e: IOException) {
             failure = when (e) {
@@ -266,9 +260,24 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                             player.release()
                         }
                     }
+                    fun checkpoint() {
+                        if (!app.historyAllowed || player.duration <= 0) return
+                        val time = player.currentPosition.takeIf { it in 1000L..(player.duration - 2000L) } ?: 0L
+                        app.editLists {
+                            if (app.historyAllowed) app.lists.resume(
+                                dev.localreels.media.ResumePoint(site.name, visit.entry.url, time))
+                        }
+                    }
+                    LaunchedEffect(player) {
+                        while (true) {
+                            kotlinx.coroutines.delay(10000)
+                            if (player.isPlaying) checkpoint()
+                        }
+                    }
                     LifecycleResumeEffect(player) {
                         player.playWhenReady = visit.playing
                         onPauseOrDispose {
+                            checkpoint()
                             visit.playing = player.playWhenReady
                             player.pause()
                         }
@@ -323,7 +332,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                                 when {
                                     localUri != null -> openSaved(localUri)
                                     writable && url != null -> model.save(site, entry, url, media)
-                                    else -> picker.launch(folder?.uri?.let(Uri::parse))
+                                    else -> destination(site, listOf(entry))
                                 }
                             }) { Text(if (localUri != null) "Play offline" else "Download") }
                         LaterButton(site, entry, entry.url in queued)
@@ -439,5 +448,7 @@ private fun overlayColors() = ButtonDefaults.textButtonColors(containerColor = C
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun webPlayer(context: android.content.Context, media: OkHttpClient): ExoPlayer {
     val factory = DefaultMediaSourceFactory(OkHttpDataSource.Factory(media))
-    return ExoPlayer.Builder(context).setMediaSourceFactory(factory).build()
+    return ExoPlayer.Builder(context).setMediaSourceFactory(factory)
+        .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
+        .setHandleAudioBecomingNoisy(true).build()
 }

@@ -7,7 +7,7 @@ import kotlin.random.Random
 internal class FeedOrder(private val previous: String?, private val random: Random = Random.Default) {
     private var order = emptyList<String>()
 
-    fun update(files: List<MediaItem>): List<MediaItem> {
+    @Synchronized fun update(files: List<MediaItem>): List<MediaItem> {
         val remaining = files.associateByTo(linkedMapOf()) { it.uri }
         val sorted = order.mapNotNullTo(ArrayList(files.size)) { remaining.remove(it) }
         val firstLoad = sorted.isEmpty()

@@ -38,6 +38,7 @@ enum class Site(val label: String, val home: String, val browserOnly: Boolean = 
     fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
 
     val manualVerification: Boolean get() = this == FAPCAT || this == MISSAV
+    val hasBatchDownloads: Boolean get() = this != EROME && !browserOnly && !manualVerification
     val hasCategories: Boolean get() = this != EROME && !browserOnly && !manualVerification
     val hasNativeSearch: Boolean get() = !browserOnly && !manualVerification
     val usesExternalBrowser: Boolean get() = browserOnly || manualVerification || this in publicCatalogs

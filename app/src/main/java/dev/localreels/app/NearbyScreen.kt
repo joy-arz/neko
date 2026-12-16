@@ -203,6 +203,8 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
                             }
                             Stage.REVIEW -> {
                                 Text("${state.files.size} files · ${Formatter.formatFileSize(app, state.files.sumOf { it.size })}")
+                                val largest = state.files.maxOfOrNull { it.size } ?: 0L
+                                Text("Allow up to ${Formatter.formatFileSize(app, largest)} of extra temporary space.")
                                 Text("Preview without saving. Accept all to save in ${library.folder?.name}/Received.")
                             }
                             Stage.TRANSFER -> {
@@ -274,6 +276,7 @@ private fun RemotePreview(nearby: Nearby, file: Entry) {
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(0f) }
     val photo = file.mime.startsWith("image/")
+    PlaybackFocus(!photo && playing && failure == null) { playing = false }
     LaunchedEffect(view) {
         while (!photo && isActive) { view?.progress(); delay(400) }
     }

@@ -151,6 +151,10 @@ private fun MediaPage(
     var signal by remember { mutableIntStateOf(0) }
     LaunchedEffect(signal) { delay(650); cue = "" }
     val playing = active && prepare && (!paused || accelerated) && !moving
+    PlaybackFocus(playing && item.video && error == null) {
+        accelerated = false
+        paused = true
+    }
     LaunchedEffect(active, prepare, moving) {
         if (!active || !prepare || moving) {
             accelerated = false

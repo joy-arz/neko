@@ -80,7 +80,7 @@ internal fun Brand(compact: Boolean = false) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: SaveStatus?,
-    files: List<MediaItem>, filter: LibraryFilter, favorites: Set<String>, change: (LibraryFilter) -> Unit,
+    grid: LazyGridState, reshuffle: () -> Unit, files: List<MediaItem>, filter: LibraryFilter, favorites: Set<String>, change: (LibraryFilter) -> Unit,
     choose: () -> Unit, scan: () -> Unit, browse: () -> Unit, settings: () -> Unit,
     nearby: (MediaItem?) -> Unit, resume: () -> Unit, open: (String) -> Unit) {
     val enabled = !state.busy && saving?.running != true
@@ -104,11 +104,15 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
             if (folder == null) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(24.dp),
                     verticalArrangement = Arrangement.Center) {
-                    WelcomeArt()
-                    Spacer(Modifier.height(24.dp))
+                    if (androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height >=
+                        with(androidx.compose.ui.platform.LocalDensity.current) { 700.dp.roundToPx() } &&
+                        androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.2f) {
+                        WelcomeArt()
+                        Spacer(Modifier.height(24.dp))
+                    }
                     Text("Your own feed", style = MaterialTheme.typography.headlineLarge)
                     Spacer(Modifier.height(14.dp))
-                    Text("Choose a folder to shuffle photos and videos from it and its subfolders. Playback works offline.",
+                    Text("Play photos and videos offline, including subfolders.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(28.dp))
                     Button(onClick = choose, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
@@ -118,8 +122,6 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                 }
                 return@Column
             }
-            val grid = rememberLazyGridState()
-            LaunchedEffect(folder.uri, filter) { grid.scrollToItem(0) }
             PullToRefreshBox(isRefreshing = state.busy, onRefresh = { if (enabled) scan() },
                 modifier = Modifier.weight(1f)) {
                 LazyVerticalGrid(columns = GridCells.Adaptive(108.dp), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
@@ -145,6 +147,7 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                                         Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
                                         Text("Open feed")
                                     }
+                                    TextButton(onClick = reshuffle, enabled = files.isNotEmpty()) { Text("Shuffle again") }
                                     TextButton(onClick = choose, enabled = enabled) { Text("Change folder") }
                                 }
                             }
@@ -199,7 +202,7 @@ internal fun Tile(file: MediaItem, share: (() -> Unit)? = null, open: () -> Unit
 }
 
 @Composable
-internal fun Preferences(close: () -> Unit, updates: Updates) {
+internal fun Preferences(close: () -> Unit, updates: Updates, model: LibraryModel) {
     val prefs = LocalContext.current.getSharedPreferences("feed", Context.MODE_PRIVATE)
     var speed by remember { mutableFloatStateOf(prefs.getFloat("boost", 2f)) }
     Surface(Modifier.fillMaxSize()) {
@@ -225,6 +228,7 @@ internal fun Preferences(close: () -> Unit, updates: Updates) {
                 Text("Feed controls", style = MaterialTheme.typography.titleMedium)
                 Text("Tap the center to play or pause. Double-tap either side to skip 5 seconds. Drag the bottom line to seek.\n\nOpen Browse from the top switch. The grid opens your library. Each launch starts a new shuffle.")
             }
+            PrivacySettings(model) { speed = it }
             Section { UpdateSettings(updates) }
         }
     }

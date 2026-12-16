@@ -38,10 +38,10 @@ internal fun LibraryTabs(site: Site, selected: String?, choose: (String?) -> Uni
 @Composable
 internal fun LibraryActions(site: Site, item: Listing, compact: Boolean = false) {
     val app = LocalContext.current.applicationContext as LocalReelsApplication
-    val memberships by remember(site, item.url) { app.lists.memberships(site.name, item.url) }
-        .collectAsStateWithLifecycle(emptyList())
+    val groups by remember(site) { app.memberships.getValue(site) }.collectAsStateWithLifecycle()
+    val memberships = groups?.get(item.url).orEmpty()
     var editing by remember(item.url) { mutableStateOf(false) }
-    fun toggle(name: String) = app.updateList(site, name, item, name in memberships)
+    fun toggle(name: String) { if (groups != null) app.updateList(site, name, item, name in memberships) }
     if (compact) IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.MoreVert, "Add to library") }
     else {
         FilledTonalButton(onClick = { toggle(LIKED) }) {

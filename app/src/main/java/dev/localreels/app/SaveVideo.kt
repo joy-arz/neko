@@ -93,7 +93,7 @@ internal fun savedDirectory(resolver: ContentResolver, tree: Uri, folder: String
         Document.MIME_TYPE_DIR, folder) ?: throw IOException("Cannot create $folder")
 }
 
-internal fun availableName(resolver: ContentResolver, directory: Uri, stem: String, extension: String = "mp4"): String {
+private fun existingNames(resolver: ContentResolver, directory: Uri): MutableSet<String> {
     val children = DocumentsContract.buildChildDocumentsUriUsingTree(
         directory, DocumentsContract.getDocumentId(directory))
     val names = HashSet<String>()
@@ -104,9 +104,21 @@ internal fun availableName(resolver: ContentResolver, directory: Uri, stem: Stri
         if (it.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
             it.extras.containsKey(DocumentsContract.EXTRA_ERROR)) throw IOException("Incomplete directory")
     }
+    return names
+}
+
+internal class BatchDirectory {
+    var directory: Uri? = null
+    var names: MutableSet<String>? = null
+}
+
+internal fun availableName(resolver: ContentResolver, directory: Uri, stem: String, extension: String = "mp4",
+                           batch: BatchDirectory? = null): String {
+    val names = batch?.names ?: existingNames(resolver, directory).also { batch?.names = it }
     var name = "$stem.$extension"
     var suffix = 2
     while (name.lowercase() in names) name = "$stem (${suffix++}).$extension"
+    names.add(name.lowercase())
     return name
 }
 
@@ -119,13 +131,17 @@ private fun fileStem(text: String, fallback: String): String =
 internal fun sourceDownloadFolder(site: Site): String = fileStem(site.label, site.name)
 
 internal suspend fun publishVideo(resolver: ContentResolver, tree: Uri, title: String, file: File,
-                                  folder: String = "Saved"): Uri {
+                                  folder: String = "Saved",
+                                  batch: BatchDirectory? = null,
+                                  checkpoint: suspend (Uri, String?, String?) -> Unit = { _, _, _ -> }): Uri {
     validateVideo(file)
-    val directory = savedDirectory(resolver, tree, fileStem(folder, "Saved"))
+    val directory = batch?.directory ?: savedDirectory(resolver, tree, fileStem(folder, "Saved")).also { batch?.directory = it }
     val stem = fileStem(title, "Video")
     val temp = DocumentsContract.createDocument(resolver, directory, "application/octet-stream",
         "localreels-${UUID.randomUUID()}.part") ?: throw IOException("Cannot create temporary file")
     try {
+        checkpoint(temp, null, null)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
         val output = resolver.openOutputStream(temp, "w") ?: throw IOException("No output stream")
         output.use { dest ->
             file.inputStream().use { input ->
@@ -134,6 +150,7 @@ internal suspend fun publishVideo(resolver: ContentResolver, tree: Uri, title: S
                     currentCoroutineContext().ensureActive()
                     val count = input.read(buffer)
                     if (count < 0) break
+                    digest.update(buffer, 0, count)
                     dest.write(buffer, 0, count)
                 }
             }
@@ -142,7 +159,10 @@ internal suspend fun publishVideo(resolver: ContentResolver, tree: Uri, title: S
             if (it.statSize >= 0 && it.statSize != file.length()) throw IOException("Incomplete copy")
         }
         currentCoroutineContext().ensureActive()
-        val name = availableName(resolver, directory, stem)
+        val name = availableName(resolver, directory, stem, batch = batch)
+        val hash = digest.digest().hexDigest()
+        check(resolver.fileDigest(temp) == hash) { "Copy verification failed" }
+        checkpoint(temp, name, hash)
         return DocumentsContract.renameDocument(resolver, temp, name)
             ?: throw IOException("Cannot finish file")
     } catch (failure: Exception) {

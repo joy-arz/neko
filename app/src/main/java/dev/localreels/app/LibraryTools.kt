@@ -65,6 +65,13 @@ internal fun LibraryTools(items: List<MediaItem>, filter: LibraryFilter, change:
         }
         Choice("Favorites", filter.favoritesOnly) { change(filter.copy(favoritesOnly = !filter.favoritesOnly)) }
     }
+    OutlinedTextField(filter.query, { change(filter.copy(query = it.take(160))) },
+        singleLine = true, label = { Text("Find a file") }, modifier = Modifier.fillMaxWidth(),
+        trailingIcon = {
+            if (filter.query.isNotEmpty()) IconButton(onClick = { change(filter.copy(query = "")) }) {
+                Icon(Icons.Rounded.Close, "Clear search")
+            }
+        })
     if (filter.directory != null || filter.favoritesOnly) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(filter.directory?.takeIf { '/' in it }.orEmpty(), Modifier.weight(1f), maxLines = 2,

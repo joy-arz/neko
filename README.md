@@ -6,9 +6,9 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 
 ## Controls
 
-- Shuffle is the default. The feed reshuffles at launch and when you bring the feed back from the background. Switch between Feed and Browse with the top pill. The grid icon opens the library. Switching screens preserves your place.
+- Shuffle is the default. A new launch starts a fresh shuffle. Returning from the background keeps your place. Choose **Shuffle again** in the device library for a new order. Switch between Feed and Browse with the top pill. The grid icon opens the library. Switching screens preserves your place.
 - In the library, choose **Shuffle**, **Newest** (last modified, unknown dates last), or **Name A–Z**. Nekö remembers the order for each root folder.
-- Combine **Videos** or **Photos** with **Favorites** and a folder. A subfolder includes its descendants. **Root only** excludes subfolders. The grid and feed share the same selection until you change folders or restart the app.
+- Use **Find a file** to search filenames. Combine **Videos** or **Photos** with **Favorites** and a folder. A subfolder includes its descendants. **Root only** excludes subfolders. The grid and feed share the same selection until you change folders or restart the app.
 - Tap the heart in either view to toggle a local favorite. Pull down at the top of the grid to rescan. Favorites survive rescans as long as the file URI stays the same.
 - Swipe vertically to change items. Tap the center of a video to pause or resume.
 - Double-tap the left or right third to skip five seconds. Hold the right third for temporary fast playback. Choose 2×, 2.5× or 3× in Settings.
@@ -20,6 +20,18 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 - FapCat and MissAV try native Browse first. If the native request is challenged or no catalog can be parsed, select **Verify source** and complete any site prompts. **Test native access** returns to Browse only when Nekö can parse a fresh public catalog. The native client does not use verification cookies. If the site still denies native access, continue in WebView or open the external browser. Search and playback are not verified as native features for these sources.
 - Nekö reuses persistent WebView cookies on the device until the site expires or revokes them. Closing the view or clearing the thumbnail cache keeps them. **Site options → Reset session** removes known root cookies and origin storage. Cookies scoped to a specific path may remain. An external browser uses its own session.
 - **Block ads in site views** is on by default in Browse → Sources. It filters known third-party ad hosts only in Nekö’s in-app WebViews. It does not filter external browsers or ads built into a stream.
+
+## Downloads and recovery
+
+Open **Browse → Downloads** for all sources. Filter by site or play an indexed local copy even when the source is disabled. New downloads are verified with SHA-256 before publication. Use **Verify file** to check a new download again. Removing an entry leaves the video on disk.
+
+Nekö remembers pending items per folder. If Android stops the app, reopen the same folder. A scan can recover a completed copy from its name and digest. Check ambiguous copies before dismissing a pending entry. Retry restarts interrupted exports with fresh stream links. Completed files are skipped. Retry needs the source enabled. The queue does not run after process death.
+
+## Privacy and backup
+
+In **On device → Settings**, turn off Browse history and playback resume, or use **Private session** until the app process exits. Existing history remains until you clear it. Cache, site sessions, downloads and manually saved entries are separate. Reset site sessions clears cookies and web storage across in-app sites.
+
+**Library backup** exports a plain JSON file containing favorites in the current folder, saved collection links and titles, and hold speed. Store the file privately. Restore previews the merge. Match favorites by relative path after choosing the correct root folder. Missing or ambiguous matches are skipped. Restore does not enable websites, copy media or restore cookies, history, progress or downloads.
 
 ## Nearby sharing
 

@@ -25,18 +25,10 @@ class MainActivity : ComponentActivity() {
     private val updates: Updates by viewModels()
     private val library: LibraryModel by viewModels()
 
-    private var session by mutableIntStateOf(0)
     private var transferRequest by mutableIntStateOf(0)
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (intent.action == OPEN_TRANSFER) transferRequest++
-    }
-
-    private var feedVisible = false
-
-    override fun onRestart() {
-        super.onRestart()
-        if (feedVisible) session++
     }
 
     private var touchStart = 0L
@@ -80,6 +72,10 @@ class MainActivity : ComponentActivity() {
             val screens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             val folder = state.folder?.uri
             val benchmark = BuildConfig.BUILD_TYPE == "benchmark" && intent.getBooleanExtra("benchmarkStart", false)
+            var session by rememberSaveable { mutableIntStateOf(0) }
+            val grid = key(folder) { androidx.compose.foundation.lazy.grid.rememberLazyGridState() }
+            var gridRevision by remember { mutableIntStateOf(0) }
+            LaunchedEffect(gridRevision) { if (gridRevision > 0) grid.scrollToItem(0) }
             val order = remember(session, folder) {
                 FeedOrder(folder?.let { getSharedPreferences("feed", MODE_PRIVATE).getString(it, null) })
             }
@@ -94,23 +90,34 @@ class MainActivity : ComponentActivity() {
                 if (filter.order != next.order && folder != null) {
                     preferences.edit().putString(folder, next.order.name).apply()
                 }
-                if (next != filter) target = null
+                if (next != filter) {
+                    target = null
+                    gridRevision++
+                }
                 filter = next
             }
-            val ordered = remember(order, filter.order, state.items) {
-                if (benchmark) state.items else filter.order.arrange(state.items, order)
+            val projection by key(folder, session) {
+                produceState<LibraryProjection?>(null, order, filter, state.items,
+                    if (filter.favoritesOnly) favorites else null) {
+                    val selection = filter
+                    val items = state.items
+                    val marked = favorites
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        val ordered = if (benchmark) items else selection.order.arrange(items, order)
+                        LibraryProjection(selection, items, selection.apply(ordered, marked))
+                    }
+                }
             }
-            val files = remember(ordered, filter, if (filter.favoritesOnly) favorites else null) {
-                filter.apply(ordered, favorites)
-            }
+            val files = projection?.files.orEmpty()
+            val ready = projection?.readyFor(filter, state.items, target) == true
             val feedKey = remember(order, filter) { java.util.UUID.randomUUID().toString() }
             DisposableEffect(feedKey) {
                 onDispose { screens.removeState(feedKey) }
             }
             val openSaved: (String) -> Unit = { uri ->
-                if (state.items.any { it.uri == uri }) {
+                if (uri in state.byUri) {
                     // A direct download link can point outside the current local selection.
-                    if (files.none { it.uri == uri }) changeFilter(filter.clear())
+                    if (!ready || files.none { it.uri == uri }) changeFilter(filter.clear())
                     screens.removeState(feedKey)
                     target = uri
                     browse = false
@@ -124,11 +131,14 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(transferRequest) { if (transferRequest > 0) sharing = true }
             var seed by rememberSaveable { mutableStateOf<String?>(null) }
             val nearby: (dev.localreels.media.MediaItem?) -> Unit = { seed = it?.uri; sharing = true }
-            val showFeed = !sharing && !settings && files.isNotEmpty() && !manage && !browse
-            LaunchedEffect(folder, files.isEmpty(), state.busy, filter.restricted) {
-                if (filter.restricted && files.isEmpty() && !state.busy) manage = true
+            val showFeed = ready && !sharing && !settings && files.isNotEmpty() && !manage && !browse
+            LaunchedEffect(folder, ready, files.isEmpty(), state.busy, filter.restricted) {
+                if (ready && filter.restricted && files.isEmpty() && !state.busy) manage = true
             }
-            SideEffect { feedVisible = showFeed }
+
+            LaunchedEffect(target, showFeed) {
+                if (showFeed) target = null
+            }
             var lastError by rememberSaveable { mutableStateOf<String?>(null) }
             LaunchedEffect(state.error) {
                 if (state.error != null && state.error != lastError) manage = true
@@ -145,43 +155,57 @@ class MainActivity : ComponentActivity() {
             }
             LaunchedEffect(manage) { if (manage) library.displayed() }
             LaunchedEffect(Unit) { if (!BuildConfig.DEBUG) updates.automatic() }
-            NekoTheme {
-                if (sharing) {
-                    NearbyScreen(state, library, seed, choose = { picker.launch(folder?.let(Uri::parse)) },
-                        back = { sharing = false })
-                    return@NekoTheme
+            val error by app.listError.collectAsStateWithLifecycle()
+            LaunchedEffect(error) {
+                error?.let {
+                    android.widget.Toast.makeText(app, it, android.widget.Toast.LENGTH_LONG).show()
+                    app.listError.value = null
                 }
-                if (settings) {
-                    Preferences({ settings = false }, updates)
-                    return@NekoTheme
-                }
-                UpdatePrompt(updates)
-                if (browse) {
-                    screens.SaveableStateProvider("browse") {
-                        Browse(library, openSaved, toFeed = { browse = false; manage = false },
-                            toLibrary = { browse = false; manage = true }) { browse = false }
+            }
+            DownloadDestination(library, app) {
+                NekoTheme {
+                    if (sharing) {
+                        NearbyScreen(state, library, seed, choose = { picker.launch(folder?.let(Uri::parse)) },
+                            back = { sharing = false })
+                        return@NekoTheme
                     }
-                    return@NekoTheme
-                }
-                if (showFeed) {
-                    key(session, folder) {
-                        screens.SaveableStateProvider(feedKey) {
-                            Feed(files, requireNotNull(folder), true, { manage = true }, { touchStart },
-                                openBrowse = { browse = true }, initialUri = target, share = nearby,
-                                favorites = favorites, favorite = library::toggleFavorite, onVisible = ::visible)
+                    if (settings) {
+                        Preferences({ settings = false }, updates, library)
+                        return@NekoTheme
+                    }
+                    UpdatePrompt(updates)
+                    if (browse) {
+                        screens.SaveableStateProvider("browse") {
+                            Browse(library, openSaved, toFeed = { browse = false; manage = false },
+                                toLibrary = { browse = false; manage = true }) { browse = false }
                         }
+                        return@NekoTheme
                     }
-                    return@NekoTheme
+                    if (showFeed) {
+                        key(session, folder) {
+                            screens.SaveableStateProvider(feedKey) {
+                                Feed(files, requireNotNull(folder), true, { manage = true }, { touchStart },
+                                    openBrowse = { browse = true }, initialUri = target, share = nearby,
+                                    favorites = favorites, favorite = library::toggleFavorite, onVisible = ::visible)
+                            }
+                        }
+                        return@NekoTheme
+                    }
+                    if ((!ready && !manage) || state.busy && state.folder == null && state.items.isEmpty()) {
+                        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
+                        return@NekoTheme
+                    }
+                    LibraryScreen(state, library, saving, grid, reshuffle = {
+                        changeFilter(filter.copy(order = Order.SHUFFLE))
+                        session++
+                        gridRevision++
+                        manage = false
+                    }, files = files, filter = filter, favorites = favorites, change = changeFilter,
+                        choose = { picker.launch(state.folder?.let { Uri.parse(it.uri) }) },
+                        scan = { state.folder?.let { library.scan(Uri.parse(it.uri)) } },
+                        browse = { browse = true }, settings = { settings = true },
+                        nearby = nearby, resume = { manage = false }, open = openSaved)
                 }
-                if (state.busy && state.folder == null && state.items.isEmpty()) {
-                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
-                    return@NekoTheme
-                }
-                LibraryScreen(state, library, saving, files, filter, favorites, changeFilter,
-                    choose = { picker.launch(state.folder?.let { Uri.parse(it.uri) }) },
-                    scan = { state.folder?.let { library.scan(Uri.parse(it.uri)) } },
-                    browse = { browse = true }, settings = { settings = true },
-                    nearby = nearby, resume = { manage = false }, open = openSaved)
             }
         }
     }

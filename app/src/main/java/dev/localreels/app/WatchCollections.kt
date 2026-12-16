@@ -64,38 +64,26 @@ internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, 
             confirming = false
         }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } })
-    val offline = collection == DOWNLOADS
-    if (!enabled && !offline) Text("Enable ${site.label} in Settings to play these videos.")
+    if (!enabled) Text("Enable ${site.label} in Settings to play these videos.")
     if (entries.isEmpty()) Text(when (collection) {
         HISTORY -> "No videos watched yet."
-        DOWNLOADS -> "Download a video from its player to watch offline."
         LIKED -> "Tap Like under a video to find it here."
         LATER -> "Choose Watch Later on a video to queue it here."
         else -> "Choose Save on a video to add it to this list."
     })
-    val images = if (enabled && !offline) thumbnails(web, site) else null
-    val library by model.state.collectAsStateWithLifecycle()
-    val local = remember(library.items) { library.items.associateBy { it.uri } }
+    val images = if (enabled) thumbnails(web, site) else null
     val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(entries, key = { it.url }) { row ->
             val item = Listing(row.url, row.title, row.details, row.thumbnail)
-            val file = local[row.localUri]
             Column {
                 if (images != null) {
                     VideoCard(site, item, images, collection == LATER, compact = true) { selectVideo(item) }
-                } else Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (file != null) Box(Modifier.width(74.dp)) { Tile(file) { openSaved(file.uri) } }
-                    Column(Modifier.weight(1f).padding(10.dp)) {
-                        Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                        if (file != null) TextButton(onClick = { openSaved(file.uri) }) { Text("Play offline") }
-                        else if (offline) Text("File unavailable in the selected folder.")
-                    }
-                }
+                } else Text(row.title, maxLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(date.format(Date(row.added)), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { app.updateList(site, collection, item, remove = true) }) {
-                        Text(if (offline) "Remove from list" else "Remove")
+                        Text("Remove")
                     }
                 }
             }

@@ -11,14 +11,17 @@ internal data class LibraryFilter(
     val favoritesOnly: Boolean = false,
     // null includes the whole tree. The empty path means files directly in the root.
     val directory: String? = null,
+    val query: String = "",
 ) {
-    val restricted get() = favoritesOnly || kind != Kind.ALL || directory != null
+    val restricted get() = query.isNotBlank() || favoritesOnly || kind != Kind.ALL || directory != null
     fun clear() = LibraryFilter(order)
 
     fun apply(files: List<MediaItem>, favorites: Set<String>): List<MediaItem> {
         if (!restricted) return files
         val prefix = directory?.let { "$it/" }
+        val term = query.trim()
         return files.filter { file ->
+            file.name.contains(term, ignoreCase = true) &&
             (kind == Kind.ALL || (kind == Kind.VIDEO) == file.video) &&
                 (!favoritesOnly || file.uri in favorites) &&
                 when (directory) {
@@ -47,4 +50,13 @@ internal fun directories(files: List<MediaItem>): List<String> {
         while (path.isNotEmpty() && paths.add(path)) path = path.substringBeforeLast('/', "")
     }
     return paths.sortedWith(String.CASE_INSENSITIVE_ORDER)
+}
+
+internal class LibraryProjection(
+    val filter: LibraryFilter,
+    val items: List<MediaItem>,
+    val files: List<MediaItem>,
+) {
+    fun readyFor(selection: LibraryFilter, current: List<MediaItem>, target: String?) =
+        filter == selection && (target == null || (items == current && files.any { it.uri == target }))
 }

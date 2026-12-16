@@ -16,8 +16,57 @@ data class WatchRecord(
     val localUri: String? = null
 )
 
+@Entity(primaryKeys = ["tree", "source", "url"])
+data class Download(
+    val tree: String, val source: String, val url: String, val title: String,
+    val details: String, val thumbnail: String?, val added: Long,
+    val phase: String = "Queued", val temp: String? = null, val name: String? = null,
+    val digest: String? = null, val uri: String? = null
+)
+
+@Entity(primaryKeys = ["source", "url"])
+data class ResumePoint(val source: String, val url: String, val position: Long)
+
 @Dao
 interface WatchLists {
+    @Query("SELECT * FROM Download WHERE tree = :tree ORDER BY added, url")
+    fun jobs(tree: String): Flow<List<Download>>
+
+    @Query("SELECT * FROM WatchRecord WHERE collection = :groupName ORDER BY added DESC")
+    fun across(groupName: String): Flow<List<WatchRecord>>
+
+    @Query("SELECT * FROM WatchRecord WHERE source = :site")
+    fun bySite(site: String): Flow<List<WatchRecord>>
+
+    @Query("SELECT * FROM WatchRecord WHERE collection NOT IN ('History','Downloads')")
+    suspend fun backup(): List<WatchRecord>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun merge(rows: List<WatchRecord>)
+
+    @Query("DELETE FROM Download WHERE tree = :id AND phase = 'Picker'")
+    suspend fun discardPicker(id: String)
+    @Query("DELETE FROM Download WHERE phase = 'Picker' AND added < :before")
+    suspend fun expirePickers(before: Long)
+    @Upsert suspend fun journal(rows: List<Download>)
+    @Query("DELETE FROM Download WHERE tree = :tree AND source = :site AND url = :url")
+    suspend fun forget(tree: String, site: String, url: String)
+    @Upsert suspend fun resume(point: ResumePoint)
+    @Query("SELECT position FROM ResumePoint WHERE source = :site AND url = :url")
+    suspend fun position(site: String, url: String): Long?
+    @Query("DELETE FROM ResumePoint") suspend fun eraseProgress()
+    @Query("DELETE FROM ResumePoint WHERE source = :site AND (:url IS NULL OR url = :url)")
+    suspend fun erasePoint(site: String, url: String?)
+    @Query("DELETE FROM WatchRecord WHERE collection = 'History'") suspend fun eraseHistory()
+    @Transaction suspend fun clearHistory() {
+        eraseProgress()
+        eraseHistory()
+    }
+    @Transaction suspend fun finish(row: Download, record: WatchRecord) {
+        journal(listOf(row))
+        put(record)
+    }
+
     @Query("SELECT * FROM WatchRecord WHERE source = :source AND collection = :collection ORDER BY added DESC, url")
     fun entries(source: String, collection: String): Flow<List<WatchRecord>>
 
@@ -37,7 +86,8 @@ interface WatchLists {
     suspend fun clear(source: String, collection: String)
 }
 
-@Database(entities = [WatchRecord::class], version = 2, autoMigrations = [AutoMigration(from = 1, to = 2)])
+@Database(entities = [WatchRecord::class, Download::class, ResumePoint::class], version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)])
 internal abstract class WatchDatabase : RoomDatabase() {
     abstract fun lists(): WatchLists
 }
