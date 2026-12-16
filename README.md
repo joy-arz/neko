@@ -17,6 +17,7 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 - BokepSMP, Nusareborn, Sebokep, Pemersatu, Duavn and Ngentub support native catalog search and categories. Sebokep also exposes its native sort options. Duavn.net currently redirects to duavn.cyou. **Open in browser** uses the public site without transferring verification cookies to Nekö. Bokepmun and Pinayum open externally. Browser-only entries do not guarantee the sites are reachable.
 - FapCat and MissAV try native Browse first. If the native request is challenged or no catalog can be parsed, select **Verify source** and complete any site prompts. **Test native access** returns to Browse only when Nekö can parse a fresh public catalog. The native client does not use verification cookies. If the site still denies native access, continue in WebView or open the external browser. Search and playback are not verified as native features for these sources.
 - Nekö reuses persistent WebView cookies on the device until the site expires or revokes them. Closing the view or clearing the thumbnail cache keeps them. **Site options → Reset session** removes known root cookies and origin storage. Cookies scoped to a specific path may remain. An external browser uses its own session.
+- **Block ads in site views** is on by default in Browse → Sources. It filters known third-party ad hosts only in Nekö’s in-app WebViews. It does not filter external browsers or ads built into a stream.
 
 ## Nearby sharing
 

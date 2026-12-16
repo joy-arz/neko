@@ -16,8 +16,8 @@ android {
         applicationId = "dev.localreels.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 112
-        versionName = "0.1.12"
+        versionCode = 113
+        versionName = "0.1.13"
     }
     splits {
         abi {
@@ -51,6 +51,7 @@ android {
     buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("org.aomedia.avif.android:avif:1.3.0.841110fd")
     androidTestImplementation("androidx.test:runner:1.6.2")

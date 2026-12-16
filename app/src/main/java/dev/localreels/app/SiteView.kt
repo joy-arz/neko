@@ -66,7 +66,7 @@ private const val LINKS = """
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun SiteView(site: Site, start: String, close: () -> Unit, imported: (Page) -> Unit) {
+internal fun SiteView(site: Site, start: String, blockAds: Boolean, close: () -> Unit, imported: (Page) -> Unit) {
     var browser by remember { mutableStateOf<WebView?>(null) }
     var message by remember { mutableStateOf("Complete any site prompts, then import links from a listing.") }
     var ready by remember { mutableStateOf(false) }
@@ -119,7 +119,7 @@ internal fun SiteView(site: Site, start: String, close: () -> Unit, imported: (P
                     if (Site.entries.any { it != site && it.allows(raw) } || (request.isForMainFrame && !site.allows(raw))) {
                         return WebResourceResponse("text/plain", "utf-8", null)
                     }
-                    return null
+                    return WebAdBlock.intercept(request, blockAds)
                 }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {

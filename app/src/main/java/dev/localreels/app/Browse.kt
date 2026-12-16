@@ -113,6 +113,7 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
         }
     }
     var doh by remember { mutableStateOf(prefs.getBoolean("doh", false)) }
+    var blockAds by remember { mutableStateOf(prefs.getBoolean("blockAds", true)) }
     var selected by rememberSaveable {
         mutableStateOf(Site.entries.firstOrNull { it.name == prefs.getString("selected", null) && enabled[it] == true }
             ?: Site.entries.firstOrNull { enabled[it] == true } ?: Site.RULE34)
@@ -133,6 +134,14 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                 if (settings) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         Text("Adult websites · 18+ only. Enable each site separately. Only the selected source loads in Browse.")
+                        ListItem(headlineContent = { Text("Block ads in site views") },
+                            supportingContent = { Text("Blocks known third-party ad hosts inside Nekö. Does not affect external browsers or ads served with the video.") },
+                            trailingContent = {
+                                Switch(checked = blockAds, onCheckedChange = {
+                                    blockAds = it
+                                    prefs.edit().putBoolean("blockAds", it).apply()
+                                })
+                            })
                         for (site in Site.entries) {
                             ListItem(headlineContent = { Text(site.label) },
                                 leadingContent = { SourceBadge(site, 30.dp, site == selected) },
@@ -234,14 +243,14 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                 }
             } else if (selected.browserOnly) {
                 key(selected) { BrowserSource(selected) }
-            } else key(selected) { Results(selected, doh, model, openSaved, watching) { watching = it } }
+            } else key(selected) { Results(selected, doh, blockAds, model, openSaved, watching) { watching = it } }
         }
     }
 }
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (String) -> Unit,
+private fun Results(site: Site, doh: Boolean, blockAds: Boolean, model: LibraryModel, openSaved: (String) -> Unit,
                     watching: Listing?, selectVideo: (Listing?) -> Unit) {
     val web = if (doh) encrypted else standard
     val context = LocalContext.current
@@ -288,7 +297,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
     }
     if (browser) {
         val start = category?.url?.takeUnless { it.contains("/webmasters/") } ?: site.browserUrl(query)
-        SiteView(site, start, { browser = false }, {
+        SiteView(site, start, blockAds, { browser = false }, {
             imported = it.copy(next = null)
             browser = false
             version++
@@ -362,7 +371,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             }
         }
         if (verifying) {
-            VerificationView(site, external = {
+            VerificationView(site, blockAds, external = {
                 browserFailed = !openBrowser(context, site, site.browserUrl(query, category, filter))
             }, close = { verifying = false }, testNative = {
                 val result = loadResults(retryRefresh, networkOnly = true)
@@ -371,11 +380,8 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                     true
                 }
             })
-            return@key
-        }
-        val entry = watching
-        if (entry != null) {
-            Watch(site, entry, web, model, pages.items, images, openSaved) { selectVideo(null) }
+        } else if (watching != null) {
+            Watch(site, watching, web, model, pages.items, images, openSaved) { selectVideo(null) }
         } else {
             LaunchedEffect(listState, directory) {
                 if (directory) return@LaunchedEffect

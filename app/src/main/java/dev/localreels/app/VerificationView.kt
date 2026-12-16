@@ -70,7 +70,7 @@ internal const val CHECK_VERIFICATION = """
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun VerificationView(site: Site, external: () -> Unit, close: () -> Unit,
+internal fun VerificationView(site: Site, blockAds: Boolean, external: () -> Unit, close: () -> Unit,
                               testNative: suspend () -> Boolean) {
     require(site.manualVerification)
     var browser by remember { mutableStateOf<WebView?>(null) }
@@ -195,7 +195,7 @@ internal fun VerificationView(site: Site, external: () -> Unit, close: () -> Uni
                                 !request.isForMainFrame && Site.entries.any { it != site && it.allows(url) }) {
                                 return WebResourceResponse("text/plain", "utf-8", null)
                             }
-                            return null
+                             return WebAdBlock.intercept(request, blockAds)
                         }
                         override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
                             if (browser !== view) return
