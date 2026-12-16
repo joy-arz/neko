@@ -11,7 +11,7 @@ class BrowserOnlyTest {
             error("Unexpected native request")
         }.build())
         val sites = Site.entries.filter { it.browserOnly }
-        assertEquals(setOf(Site.BOKEPMUN, Site.FAPCAT, Site.MISSAV, Site.PINAYUM), sites.toSet())
+        assertEquals(setOf(Site.BOKEPMUN, Site.PINAYUM), sites.toSet())
         for (site in sites) {
             assertEquals(site.home, site.browserUrl("sample"))
             assertFalse(site.hasCategories)

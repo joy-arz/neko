@@ -25,8 +25,8 @@ enum class Site(val label: String, val home: String, val browserOnly: Boolean = 
     REDGIFS("RedGIFs", "https://www.redgifs.com/"),
     EROME("EroMe", "https://www.erome.com/"),
     BOKEPMUN("Bokepmun", "https://bokepmun.in/", browserOnly = true),
-    FAPCAT("FapCat", "https://fapcat.com/", browserOnly = true),
-    MISSAV("MissAV", "https://missav.ws/", browserOnly = true),
+    FAPCAT("FapCat", "https://fapcat.com/"),
+    MISSAV("MissAV", "https://missav.ws/"),
     PINAYUM("Pinayum", "https://pinayum.cx/", browserOnly = true),
     BOKEPSMP("BokepSMP", "https://bokepsmp.net/"),
     NUSAREBORN("Nusareborn", "https://nusareborn.in/"),
@@ -37,11 +37,13 @@ enum class Site(val label: String, val home: String, val browserOnly: Boolean = 
 
     fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
 
-    val hasCategories: Boolean get() = this != EROME && !browserOnly
-    val usesExternalBrowser: Boolean get() = browserOnly || this in publicCatalogs
+    val manualVerification: Boolean get() = this == FAPCAT || this == MISSAV
+    val hasCategories: Boolean get() = this != EROME && !browserOnly && !manualVerification
+    val hasNativeSearch: Boolean get() = !browserOnly && !manualVerification
+    val usesExternalBrowser: Boolean get() = browserOnly || manualVerification || this in publicCatalogs
 
     fun browserUrl(query: String, category: Category? = null, filter: NativeFilter = NativeFilter()): String = when {
-        browserOnly -> home
+        browserOnly || manualVerification -> home
         this in publicCatalogs -> filter.apply(this, category?.takeIf { it.validFor(this) }?.url?.toHttpUrl()
             ?: PublicCatalog(this).first(query)).toString()
         this == EROME -> Erome.first(query).toString()
@@ -63,7 +65,7 @@ data class Listing(val url: String, val title: String, val details: String, val 
                    val duration: String = "", val author: String = "", val published: String = "")
 data class Page(val items: List<Listing>, val next: String?, val cached: Boolean = false, val categories: List<Category> = emptyList())
 class UnsupportedPage : IOException("Unrecognized listing or access check")
-class HttpFailure(val status: Int) : IOException("HTTP $status")
+class HttpFailure(val status: Int, val verificationRequired: Boolean = false) : IOException("HTTP $status")
 
 internal interface Adapter {
     fun first(query: String): HttpUrl
@@ -89,6 +91,7 @@ fun parseListing(site: Site, address: String, body: String): Page {
     if (!site.allows(address)) throw UnsupportedPage()
     val url = address.toHttpUrl()
     if (site.browserOnly) throw UnsupportedPage()
+    if (site.manualVerification) return StructuredCatalog(site).parse(url, body)
     if (site in publicCatalogs) return PublicCatalog(site).parse(url, body)
     if (site == Site.EROME) return Erome.parse(url, body)
     if (site == Site.KINGBOKEP || site == Site.KANTOTPLUS) return AdditionalSources(site).parse(url, body)
@@ -291,6 +294,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             Site.RULE34 -> Rule34
             Site.PORNHUB -> Pornhub
             Site.KINGBOKEP, Site.KANTOTPLUS -> AdditionalSources(site)
+            Site.FAPCAT, Site.MISSAV -> StructuredCatalog(site)
             else -> PublicCatalog(site)
         }
         val base = (next ?: category?.url)?.toHttpUrlOrNull() ?: adapter.first(query)
@@ -299,7 +303,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         if (!filter.active && site == Site.RULE34 && next == null && category == null && query.isBlank()) return ruleHome(url)
         if (site != Site.PORNHUB) {
             val canonical = canonicalPage(site, url)
-            if (site in publicCatalogs) {
+            if (site in publicCatalogs || site.manualVerification) {
                 val (address, body) = fetchDocument(canonical)
                 return adapter.parse(address, body)
             }
@@ -387,6 +391,8 @@ class WebSources internal constructor(private val client: OkHttpClient) {
                                     throw ListingRedirect(target)
                                 }
                             }
+                            if (it.header("cf-mitigated").equals("challenge", ignoreCase = true))
+                                throw HttpFailure(it.code, verificationRequired = true)
                             if (!it.isSuccessful) throw HttpFailure(it.code)
                             val input = it.body?.source() ?: throw UnsupportedPage()
                             if (input.request(4L * 1024 * 1024 + 1)) throw UnsupportedPage()

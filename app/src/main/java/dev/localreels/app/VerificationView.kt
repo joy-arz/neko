@@ -19,9 +19,8 @@ import dev.localreels.source.Site
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.io.IOException
 import kotlin.coroutines.resume
-
-internal val Site.manualVerification get() = this == Site.FAPCAT || this == Site.MISSAV
 
 internal fun Site.permitsPage(address: String): Boolean {
     if (!manualVerification || !allows(address)) return false
@@ -71,7 +70,8 @@ internal const val CHECK_VERIFICATION = """
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun VerificationView(site: Site, external: () -> Unit, close: () -> Unit) {
+internal fun VerificationView(site: Site, external: () -> Unit, close: () -> Unit,
+                              testNative: suspend () -> Boolean) {
     require(site.manualVerification)
     var browser by remember { mutableStateOf<WebView?>(null) }
     var message by remember { mutableStateOf("Complete any site prompts here. Then check access.") }
@@ -79,6 +79,8 @@ internal fun VerificationView(site: Site, external: () -> Unit, close: () -> Uni
     var options by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
+    var testingNative by remember { mutableStateOf(false) }
+    var nativeStatus by remember { mutableStateOf<String?>(null) }
     var resetting by remember { mutableStateOf(false) }
     var generation by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -110,13 +112,20 @@ internal fun VerificationView(site: Site, external: () -> Unit, close: () -> Uni
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Tool(Icons.Rounded.Close, "Close site") { close() }
-            TextButton(enabled = !checking && browser != null, onClick = {
-                browser?.let { web ->
-                    checking = true
-                    message = "Checking the home page with this session…"
-                    web.loadUrl(site.home)
+            TextButton(enabled = !loading && !resetting && !testingNative && browser != null, onClick = {
+                testingNative = true
+                nativeStatus = "Testing the native catalog…"
+                scope.launch {
+                    try {
+                        if (testNative()) close()
+                        else nativeStatus = "Native access is still unavailable. Browse here or use the external browser."
+                    } catch (_: IOException) {
+                        nativeStatus = "Native access is still unavailable. Browse here or use the external browser."
+                    } finally {
+                        testingNative = false
+                    }
                 }
-            }) { Text("Check access") }
+            }) { Text("Test native access") }
             Spacer(Modifier.weight(1f))
             Tool(Icons.Rounded.Refresh, "Reload") { browser?.reload() }
             Tool(Icons.Rounded.MoreVert, "Site options") { options = true }
@@ -153,6 +162,8 @@ internal fun VerificationView(site: Site, external: () -> Unit, close: () -> Uni
         Text(message, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall,
             color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+        nativeStatus?.let { Text(it, Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodySmall) }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (!resetting) key(generation) {
             AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(), factory = { context ->

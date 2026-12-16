@@ -113,7 +113,7 @@ class PublicCatalogTest {
 
     @Test fun browserOnlyEntriesNeverFetchNatively() {
         val web = web { error("Browser-only site made a native request") }
-        assertEquals(setOf(Site.BOKEPMUN, Site.FAPCAT, Site.MISSAV, Site.PINAYUM),
+        assertEquals(setOf(Site.BOKEPMUN, Site.PINAYUM),
             Site.entries.filter { it.browserOnly }.toSet())
         for (site in Site.entries.filter { it.browserOnly }) {
             assertEquals(site.home, site.browserUrl("sample"))

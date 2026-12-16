@@ -68,29 +68,15 @@ private fun openBrowser(context: Context, site: Site, address: String): Boolean 
 private fun BrowserSource(site: Site) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
-    var verifying by rememberSaveable(site.name) { mutableStateOf(false) }
-    if (site.manualVerification && verifying) {
-        VerificationView(site, external = {
-            failed = !openBrowser(context, site, site.home)
-            if (failed) verifying = false
-        }, close = { verifying = false })
-        return
-    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.Center) {
         Section {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SourceBadge(site, 34.dp)
-                Text(if (site.manualVerification) site.label else "${site.label} · Browser only",
+                 Text("${site.label} · Browser only",
                     style = MaterialTheme.typography.headlineSmall)
             }
-            if (site.manualVerification) {
-                Text("Complete verification inside Nekö. The site decides how long you stay verified. External browsers use separate cookies.",
-                    Modifier.padding(vertical = 12.dp))
-                Button(onClick = { verifying = true }) { Text("Verify and browse") }
-            } else {
-                Text("Use the site’s search and filters in your browser.", Modifier.padding(vertical = 12.dp))
-            }
+             Text("Use the site’s search and filters in your browser.", Modifier.padding(vertical = 12.dp))
             TextButton(onClick = { failed = !openBrowser(context, site, site.home) }) { Text("Open in browser") }
             if (failed) Text("No browser could open this address.", color = MaterialTheme.colorScheme.error)
         }
@@ -150,9 +136,11 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                         for (site in Site.entries) {
                             ListItem(headlineContent = { Text(site.label) },
                                 leadingContent = { SourceBadge(site, 30.dp, site == selected) },
-                                supportingContent = if (site.browserOnly) ({
-                                    Text(if (site.manualVerification) "In-app verification" else "Browser only")
-                                }) else null,
+                                 supportingContent = when {
+                                     site.browserOnly -> ({ Text("Browser only") })
+                                     site.manualVerification -> ({ Text("Native catalog with site verification fallback") })
+                                     else -> null
+                                 },
                                 trailingContent = {
                                     Switch(enabled = !clearing, checked = enabled[site] == true, onCheckedChange = {
                                         if (!it) {
@@ -325,6 +313,18 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
         var request by remember { mutableIntStateOf(0) }
         var refreshing by remember { mutableStateOf(false) }
         var retryRefresh by remember { mutableStateOf(false) }
+        var verifying by remember { mutableStateOf(false) }
+        var verificationOffered by remember { mutableStateOf(false) }
+        suspend fun loadResults(fromStart: Boolean, networkOnly: Boolean): Page {
+            return web.load(site, true, query, if (fromStart) null else pages.next,
+                category, if (networkOnly) null else app.catalog, refresh = networkOnly || fromStart, filter = filter)
+        }
+        fun applyResults(result: Page, fromStart: Boolean) {
+            choices = (choices + result.categories).distinctBy { it.url }.take(200)
+            pages = (if (fromStart) CatalogPages() else pages).append(result)
+            error = null
+            verificationOffered = false
+        }
         fun refresh() {
             if (loading || imported != null) return
             refreshing = true
@@ -336,30 +336,42 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             error = null
             try {
                 retryRefresh = refreshing
-                val result = web.load(site, true, query, if (refreshing) null else pages.next,
-                    category, app.catalog, refreshing, filter)
+                val result = loadResults(refreshing, networkOnly = false)
                 if (refreshing && result.cached && pages.items.isNotEmpty()) {
                     error = "Refresh unavailable. Showing previous results."
                     return@LaunchedEffect
                 }
-                choices = (choices + result.categories).distinctBy { it.url }.take(200)
-                pages = (if (refreshing) CatalogPages() else pages).append(result)
+                applyResults(result, refreshing)
                 if (refreshing && pages.items.isNotEmpty()) listState.scrollToItem(0)
                 if (BuildConfig.DEBUG) android.util.Log.d("BrowseCatalog",
                     "$site count=${pages.items.size} cached=${result.cached} filtered=${category != null}")
             } catch (e: IOException) {
+                verificationOffered = site.manualVerification && (e is UnsupportedPage ||
+                    e is HttpFailure && (e.verificationRequired || e.status in listOf(401, 403)))
                 error = when (e) {
                     is java.net.UnknownHostException -> if (doh) "Encrypted DNS lookup failed." else "DNS lookup failed."
                     is java.io.InterruptedIOException -> "Connection to ${site.label} timed out."
                     is SSLException -> "Secure connection failed. Check your network and device clock."
                     is HttpFailure -> "Site returned HTTP ${e.status}."
-                    is UnsupportedPage -> "Listing unavailable. Check for prompts in ${if (site.usesExternalBrowser) "your browser" else "Site view"}."
+                    is UnsupportedPage -> "The site did not return a usable native catalog."
                     else -> "Cannot reach ${site.label}. Check your connection."
                 }
             } finally {
                 refreshing = false
                 loading = false
             }
+        }
+        if (verifying) {
+            VerificationView(site, external = {
+                browserFailed = !openBrowser(context, site, site.browserUrl(query, category, filter))
+            }, close = { verifying = false }, testNative = {
+                val result = loadResults(retryRefresh, networkOnly = true)
+                if (result.cached || result.items.isEmpty()) false else {
+                    applyResults(result, retryRefresh)
+                    true
+                }
+            })
+            return@key
         }
         val entry = watching
         if (entry != null) {
@@ -401,7 +413,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                     trailingIcon = { Tool(Icons.Rounded.Search, "Submit search") { submit() } })
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (!searching) item {
+                if (site.hasNativeSearch && !searching) item {
                     if (query.isEmpty()) Tool(Icons.Rounded.Search, "Search") { searching = true }
                     else TextButton(onClick = { searching = true }, modifier = Modifier.widthIn(max = 160.dp)) {
                         Icon(Icons.Rounded.Search, null)
@@ -429,6 +441,9 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             if (browserFailed) Text("No browser could open this address.", color = MaterialTheme.colorScheme.error)
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)
+                if (verificationOffered) {
+                    Button(onClick = { verifying = true }, enabled = !loading) { Text("Verify source") }
+                }
                 Row {
                     Button(onClick = { if (retryRefresh) refresh() else { loading = true; request++ } }, enabled = !loading) { Text("Retry") }
                     TextButton(onClick = { openSite() }) { Text(siteViewLabel) }
