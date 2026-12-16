@@ -10,17 +10,17 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 - Swipe vertically to change items. Tap the center of a video to pause or resume.
 - Double-tap the left or right third to skip five seconds. Hold the right third for temporary fast playback. Choose 2×, 2.5× or 3× in Settings.
 - Drag the bottom line to seek. Pinch photos to zoom. Open Library for the grid and folder controls.
-- In Browse, choose Sources to enable a website. Watch Later and history stay on the device. Saved videos go into the selected folder under Saved.
+- In Browse, choose Sources to enable a website. Discover has source-specific sorting and filters. Saved, Liked, Watch Later, history and custom collections stay on the device. Downloads are stored in the selected folder under Saved.
 
 ## Nearby sharing
 
-Choose a writable library folder on each phone. Open **Library → Nearby**, enter a display name and turn on **Visible on Wi-Fi**. Keep both phones on the same private Wi-Fi network with Nearby open. Android 17 asks for local network access. Visibility starts off and stops when you leave Nearby or put Nekö in the background.
+Choose a writable library folder on each phone. Open **Library → Nearby**, enter a display name and turn on **Visible on Wi-Fi**. Keep both phones on the same private Wi-Fi network and open Nearby to pair and review an offer. Android 17 asks for local network access. Visibility starts off and stops when you leave Nearby unless a protected transfer session is still running.
 
 1. Tap the feed’s share icon, long-press a library tile, or choose **Select files** in Nearby. Edit the selection to send up to 32 items.
 2. Select **Pair and send** on the receiving device’s card. If discovery is unavailable, enter the private IPv4 address and port shown on the receiving phone in **Connect by IP**.
 3. Compare the six digits on both screens in person. Cancel if they differ. Both users must confirm before file details are sent. Pairing repeats for each offer.
 4. On the receiving phone, tap a file to preview it. Back returns to the offer. Previews stream over the encrypted connection into memory. A paired receiver can read all offered bytes, so only offer files you intend to share.
-5. **Decline** closes the offer. **Accept all** saves each file under **Received** after SHA-256 verification. The library refreshes automatically. Cancelling keeps completed files. Pending offers expire after five minutes.
+5. **Decline** closes the offer. **Accept all** saves each file under **Received** after SHA-256 verification. The library refreshes automatically. Transfers can continue in the background, with progress and a pause action when notifications are enabled. To resume, pair again and accept the same ordered selection. Update both devices to v0.1.6 or later to reuse partial data; older senders restart from the beginning. Pending offers expire after five minutes.
 
 ## Installation and updates
 
@@ -42,8 +42,8 @@ Run the Android tests on a disposable emulator. Live tests are opt-in and may wr
 
 Increment versionName and versionCode in app/build.gradle.kts. Push a matching v-prefixed tag. The workflow checks the tag, runs fixture tests and lint, signs the two ARM APKs and verifies their certificate and size. Signing requires NEKO_KEYSTORE (base64 PKCS12) and NEKO_PASSWORD in GitHub Actions secrets. Local release builds read release.p12 and password from NEKO_SIGNING_DIR or ~/.config/neko.
 
-The workflow publishes the signed APKs and SHA256SUMS.txt to this repository. Installed copies use the latest stable GitHub release.
+The workflow publishes the signed APKs and SHA256SUMS.txt to this repository. Add version-specific notes under `.github/release-notes/<tag>.md`. Installed copies use the latest stable GitHub release.
 
 ## Current limitations
 
-Nearby currently requires foreground use, private IPv4 Wi-Fi and seekable source files. Resume and transfer notifications are pending. Live Pornhub connectivity and physical-device swipe performance remain unverified. See plan.md and the reports under tools for test scope.
+Nearby requires private IPv4 Wi-Fi and seekable source files. Resume requires a new pairing and uses temporary app-private storage. Live Pornhub connectivity and physical-device swipe performance remain unverified. See plan.md and the reports under tools for test scope.

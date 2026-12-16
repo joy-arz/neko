@@ -15,6 +15,9 @@ private const val ACCEPT = 3
 private const val DONE = 4
 private const val DECLINE = 5
 private const val PING = 6
+private const val VERIFY = 7
+// Old peers trim the received name and never send a 24-space suffix.
+private val resumeMarker = " ".repeat(24)
 
 private val unsafe = Regex("""[\p{C}/\\:*?"<>|]""")
 fun clean(value: String) = value.replace(unsafe, "_").trim().trim('.',' ').take(64)
@@ -37,6 +40,12 @@ data class PairCode(val name: String, val digits: String)
 private fun sha() = MessageDigest.getInstance("SHA-256")
 
 class Wire(input: InputStream, output: OutputStream) {
+    var peerId = ""
+        private set
+    var peerSupportsResume = false
+        private set
+    var sent: (Long) -> Unit = {}
+
     private val source = DataInputStream(BufferedInputStream(input))
     private val sink = DataOutputStream(BufferedOutputStream(output))
     private fun bytes(n: Int) = ByteArray(n).also { source.readFully(it) }
@@ -47,18 +56,21 @@ class Wire(input: InputStream, output: OutputStream) {
         val local = sha().digest(localCert)
         val remote = sha().digest(peerCert)
         require(!local.contentEquals(remote))
+        peerId = remote.joinToString("") { "%02x".format(it) }
         sink.writeInt(MAGIC)
         sink.writeBoolean(sender)
-        sink.writeUTF(clean(name).take(24))
+        sink.writeUTF(clean(name).take(24) + resumeMarker)
         sink.write(sha().digest(local + nonce))
         sink.flush()
         require(source.readInt() == MAGIC && source.readBoolean() != sender)
-        val peer = clean(source.readUTF()).take(24)
+        val peerName = source.readUTF()
+        val peer = clean(peerName).take(24)
         val commitment = bytes(32)
         sink.write(nonce)
         sink.flush()
         val other = bytes(32)
         require(MessageDigest.isEqual(commitment, sha().digest(remote + other)))
+        peerSupportsResume = peerName.endsWith(resumeMarker)
         val transcript = if (sender) local + remote + nonce + other else remote + local + other + nonce
         val number = java.math.BigInteger(1, sha().digest(transcript)).mod(java.math.BigInteger.valueOf(1000000))
         return PairCode(peer, String.format(Locale.ROOT, "%06d", number))
@@ -103,11 +115,14 @@ class Wire(input: InputStream, output: OutputStream) {
     fun serve(files: List<Entry>, accepted: () -> Unit, read: (Int, Long, ByteArray, Int) -> Unit): Boolean {
         var index = -1
         var position = 0L
+        var total = 0L
+        var failedProof = false
         val hash = sha()
         val buffer = ByteArray(BLOCK)
         while (true) {
-            when (source.readUnsignedByte()) {
-                READ -> {
+            when (val op = source.readUnsignedByte()) {
+                READ, VERIFY -> {
+                    if (op == VERIFY) require(index >= 0 && !failedProof)
                     val id = source.readInt()
                     val file = files[id]
                     val offset = source.readLong()
@@ -115,14 +130,26 @@ class Wire(input: InputStream, output: OutputStream) {
                     file.checkRange(offset, n)
                     if (index >= 0) require(id == index && offset == position)
                     read(id, offset, buffer, n)
-                    sink.write(buffer, 0, n)
+                    if (op == VERIFY) {
+                        // Never reveal a hash of the receiver's private partial to the peer.
+                        val proof = sha().apply { update(buffer, 0, n) }.digest()
+                        sink.write(proof)
+                        sink.flush()
+                        if (!source.readBoolean()) {
+                            failedProof = true
+                            continue
+                        }
+                    } else sink.write(buffer, 0, n)
                     if (index >= 0) {
                         hash.update(buffer, 0, n)
                         position += n
+                        total += n
+                        sent(total)
                         if (position == file.size) {
                             sink.write(hash.digest())
                             position = 0
                             index++
+                            failedProof = false
                         }
                     }
                     sink.flush()
@@ -160,6 +187,21 @@ class Wire(input: InputStream, output: OutputStream) {
         sink.writeInt(n)
         sink.flush()
         source.readFully(buffer, 0, n)
+    }
+
+    @Synchronized fun verify(file: Entry, offset: Long, buffer: ByteArray, n: Int): Boolean {
+        check(saving)
+        file.checkRange(offset, n)
+        require(n <= buffer.size)
+        sink.writeByte(VERIFY)
+        sink.writeInt(file.id)
+        sink.writeLong(offset)
+        sink.writeInt(n)
+        sink.flush()
+        val matches = MessageDigest.isEqual(bytes(32), sha().apply { update(buffer, 0, n) }.digest())
+        sink.writeBoolean(matches)
+        sink.flush()
+        return matches
     }
 
     @Synchronized fun digest() = bytes(32)

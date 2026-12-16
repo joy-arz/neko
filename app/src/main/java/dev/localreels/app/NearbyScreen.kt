@@ -33,7 +33,10 @@ import kotlinx.coroutines.*
 @Composable
 internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: String?, choose: () -> Unit, back: () -> Unit) {
     val app = LocalContext.current.applicationContext as LocalReelsApplication
-    val nearby = remember { Nearby(app) }
+    val nearby = app.nearby
+    val scope = rememberCoroutineScope()
+    val notifications = rememberLauncherForActivityResult(RequestPermission()) { }
+    var prompted by remember { mutableStateOf(false) }
     val state by nearby.status.collectAsStateWithLifecycle()
     val saving by model.saving.collectAsStateWithLifecycle()
     var label by remember { mutableStateOf(nearby.name) }
@@ -49,8 +52,21 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
     val permission = rememberLauncherForActivityResult(RequestPermission()) {
         if (it) nearby.enable(label) else error = "Allow local network access to share over Wi-Fi."
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { nearby.close() }
-    DisposableEffect(nearby) { onDispose { nearby.close() } }
+    LifecycleStartEffect(nearby) {
+        app.nearbyVisible = true
+        onStopOrDispose { app.nearbyVisible = false; nearby.leave() }
+    }
+    LaunchedEffect(ready) {
+        if (ready && !prompted && Build.VERSION.SDK_INT >= 33 &&
+            app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            prompted = true
+            notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    var partials by remember { mutableStateOf(false) }
+    LaunchedEffect(state.stage) {
+        partials = withContext(Dispatchers.IO) { !app.partials().listFiles().isNullOrEmpty() }
+    }
     LaunchedEffect(state.stage) {
         if (!ready && !off) picking = false
         if (state.stage != Stage.OFF) error = ""
@@ -60,6 +76,7 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
             preview != null -> preview = null
             picking -> picking = false
             state.stage == Stage.STARTING -> nearby.close()
+            nearby.protectedTransfer -> back()
             !off && !ready -> nearby.decline()
             else -> back()
         }
@@ -121,6 +138,13 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
                     }
                     if ((off && error.isNotEmpty()) || state.message.isNotEmpty()) Text(if (off) error.ifEmpty { state.message } else state.message,
                         color = MaterialTheme.colorScheme.primary)
+                    if (partials) Section {
+                        Text("Paused transfers", style = MaterialTheme.typography.titleMedium)
+                        Text("Pair again and accept the same selection to resume. Matching blocks stay on this device.")
+                        TextButton(onClick = { scope.launch { app.prunePartials(true); partials = false } }) {
+                            Text("Discard partial files")
+                        }
+                    }
                     if (library.items.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(if (items.isEmpty()) "Send files" else "${items.size} selected",
@@ -162,17 +186,20 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
                                 Text("Compare both screens. Confirm only if the six digits match.")
                                 if (state.sending) Text("Pairing lets this device preview all selected files.",
                                     style = MaterialTheme.typography.bodySmall)
-                                Button(onClick = nearby::confirm) { Text("Codes match") }
+                                Button(onClick = {
+                                    nearby.confirm()
+                                    if (state.sending) app.keepTransfer()
+                                }) { Text("Codes match") }
                             }
                             Stage.REVIEW -> {
                                 Text("${state.files.size} files · ${Formatter.formatFileSize(app, state.files.sumOf { it.size })}")
                                 Text("Preview without saving. Accept all to save in ${library.folder?.name}/Received.")
                             }
                             Stage.TRANSFER -> {
-                                if (state.sending) Text("Sending…") else {
-                                    Text(if (state.percent == 100) "Verifying…" else "Receiving · ${state.percent}%")
-                                    LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
-                                }
+                                val action = if (state.sending) "Sending" else "Receiving"
+                                Text(if (state.percent == 100) "Verifying…" else "$action · ${state.percent}%")
+                                LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                                Text("Transfer continues in the background.")
                             }
                             Stage.OFFERING -> Text("Waiting for a decision. This offer expires in five minutes.")
                             Stage.WAITING -> Text("Waiting for the other device…")
@@ -187,19 +214,20 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
             }
             if (!off && !ready && state.stage != Stage.STARTING) Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 val review = state.stage == Stage.REVIEW
-                OutlinedButton(onClick = nearby::decline) { Text(if (review) "Decline" else "Cancel") }
+                OutlinedButton(onClick = nearby::decline) { Text(if (review) "Decline" else if (state.stage == Stage.TRANSFER) "Pause" else "Cancel") }
                 if (review) Button(enabled = model.writable(folder) && !library.busy && saving?.running != true,
                     onClick = {
                         val tree = Uri.parse(requireNotNull(folder))
                         nearby.accept { wire, files, progress ->
                             var published = false
                             try {
-                                receiveFiles(app.contentResolver, tree, wire, files, progress) { published = true }
+                                receiveFiles(app, tree, wire, files, progress) { published = true }
                             } finally {
-                                if (published) withContext(NonCancellable + Dispatchers.Main) { model.scan(tree) }
+                                if (published) app.received.value = System.nanoTime().coerceAtLeast(1L)
                             }
                         }
-                    }) { Text("Accept all") }
+                        app.keepTransfer()
+                    }) { Text(if (partials) "Accept & resume" else "Accept all") }
             }
         }
     }

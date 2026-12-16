@@ -17,6 +17,7 @@ class LoopbackTest {
                         socket.soTimeout = 5000
                         val wire = Wire(socket.getInputStream(), socket.getOutputStream())
                         val code = wire.hello(true, "Sender", byteArrayOf(1), byteArrayOf(2))
+                        check(wire.peerSupportsResume && code.name == "Receiver")
                         wire.confirm()
                         wire.awaitConfirmation()
                         wire.offer(listOf(sent))
@@ -30,6 +31,7 @@ class LoopbackTest {
                     socket.soTimeout = 5000
                     val wire = Wire(socket.getInputStream(), socket.getOutputStream())
                     val code = wire.hello(false, "Receiver", byteArrayOf(2), byteArrayOf(1))
+                    check(wire.peerSupportsResume && code.name == "Sender")
                     wire.confirm()
                     wire.awaitConfirmation()
                     val file = wire.receive().single()

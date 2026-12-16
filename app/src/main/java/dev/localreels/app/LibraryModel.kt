@@ -25,6 +25,15 @@ data class LibraryState(
 )
 
 class LocalReelsApplication : Application() {
+    val nearby by lazy { dev.localreels.share.Nearby(this) }
+    var nearbyVisible = false
+    val received = MutableStateFlow(0L)
+
+    override fun onCreate() {
+        super.onCreate()
+        maintenance.launch { prunePartials() }
+    }
+
     val images by lazy {
         coil3.ImageLoader.Builder(this).components {
             add(AvifPhotos)
@@ -180,6 +189,8 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                     val items = library.items()
                     mutable.value = mutable.value.copy(items = items)
                     val saved = items.first { it.uri == published.toString() && it.video }
+                    (app as LocalReelsApplication).lists.put(
+                        entry.record(site, DOWNLOADS).copy(localUri = saved.uri))
                     saveState.value = status.copy(message = "Saved to ${saved.relativePath}", running = false,
                         savedUri = saved.uri)
                 }

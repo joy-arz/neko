@@ -42,6 +42,10 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
     private var server: ServerSocket? = null
     private var active: Session? = null
 
+    val protectedTransfer get() = state.stage == Stage.TRANSFER ||
+        (state.sending && state.stage in listOf(Stage.WAITING, Stage.OFFERING))
+    fun leave() { if (!protectedTransfer) close() }
+
     fun enable(label: String) {
         if (scope != null || label.isBlank()) return
         name = clean(label).take(24)
@@ -53,7 +57,7 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
             try {
                 val wifi = Discovery(context, id, name, { state = state.copy(peers = it) },
                     { state = state.copy(message = "Discovery unavailable. Connect by IP instead.") },
-                    { stop("Wi-Fi changed. Turn visibility on again.") })
+                    { stop(if (state.stage == Stage.TRANSFER) "Wi-Fi disconnected. Pair again with the same files to resume." else "Wi-Fi changed. Turn visibility on again.") })
                 discovery = wifi
                 val listener = ServerSocket()
                 server = listener
@@ -115,7 +119,6 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
                             withContext(Dispatchers.Main) {
                                 state = state.copy(stage = Stage.PAIR, pair = code)
                                 session.confirmed.await()
-                                state = state.copy(stage = Stage.WAITING)
                             }
                             wire.confirm()
                             remote.await()
@@ -127,10 +130,21 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
                                 state = state.copy(stage = Stage.OFFERING, files = files)
                                 session.deadline(TTL_MS)
                             }
+                            val bytes = files.sumOf { it.size }
+                            val boundaries = files.runningFold(0L) { sum, file -> sum + file.size }.toSet()
+                            var last = -1
+                            wire.sent = { count ->
+                                session.pulse(count in boundaries)
+                                val percent = (count * 100 / bytes).toInt()
+                                if (percent != last) {
+                                    last = percent
+                                    owner.launch { if (active === session) state = state.copy(percent = percent) }
+                                }
+                            }
                             val done = wire.serve(files, {
                                 owner.launch { if (active === session) session.transferring() }
                             }, selection::read)
-                            session.result = if (done) "Sent ${files.size} files." else "Offer declined."
+                            session.result = if (!done) "Offer declined." else if (files.size == 1) "Sent 1 file." else "Sent ${files.size} files."
                         } else {
                             val files = wire.receive()
                             tls.soTimeout = 15000
@@ -145,6 +159,7 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
                             }
                             val save = session.decision.await()
                             if (save != null) {
+                                tls.soTimeout = 90000
                                 wire.accept()
                                 save(wire, files) { percent ->
                                     owner.launch { if (active === session) state = state.copy(percent = percent) }
@@ -158,7 +173,7 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
             } catch (e: Exception) {
                 if (isActive && session.result == null) session.result = when (state.stage) {
                     Stage.CONNECTING -> "Could not connect. Check the address and Wi-Fi."
-                    Stage.TRANSFER -> "Transfer interrupted. Check storage and reconnect."
+                    Stage.TRANSFER -> "Transfer interrupted. Check storage and pair again with the same files to resume."
                     Stage.WAITING -> "Pairing ended or a file could not be opened."
                     else -> "The other device disconnected."
                 }
@@ -183,13 +198,34 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
                 if (active === this@Session) end("Session expired.")
             }
         }
+        @Volatile private var expiresAt = Long.MAX_VALUE
+        fun pulse(publishing: Boolean) {
+            expiresAt = SystemClock.elapsedRealtime() + if (publishing) 90_000L else 25_000L
+        }
         fun transferring() {
             timer?.cancel()
+            if (state.sending) {
+                pulse(false)
+                timer = scope?.launch {
+                    while (isActive && active === this@Session) {
+                        delay(2000)
+                        if (SystemClock.elapsedRealtime() >= expiresAt) {
+                            end("Connection stalled. Pair again with the same files to resume.")
+                            break
+                        }
+                    }
+                }
+            }
             state = state.copy(stage = Stage.TRANSFER)
         }
     }
 
-    fun confirm() { if (state.stage == Stage.PAIR) active?.confirmed?.complete(Unit) }
+    fun confirm() {
+        if (state.stage == Stage.PAIR) {
+            state = state.copy(stage = Stage.WAITING)
+            active?.confirmed?.complete(Unit)
+        }
+    }
     fun accept(save: SaveOffer) {
         if (state.stage != Stage.REVIEW) return
         active?.apply { transferring(); decision.complete(save) }
@@ -198,7 +234,7 @@ class Nearby(private val context: Context, private val alias: String = "neko-nea
         if (state.stage == Stage.REVIEW) {
             state = state.copy(stage = Stage.WAITING)
             active?.decision?.complete(null)
-        } else end("Cancelled.")
+        } else end(if (state.stage == Stage.TRANSFER) "Paused. Pair again with the same files to resume." else "Cancelled.")
     }
 
     fun preview(file: Entry): () -> ParcelFileDescriptor {

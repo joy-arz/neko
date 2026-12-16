@@ -49,7 +49,8 @@ internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, 
         }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = close) { Text("Back to Browse") }
+        Text("$collection · ${entries.size}", Modifier.weight(1f).padding(top = 10.dp),
+            style = MaterialTheme.typography.titleLarge, maxLines = 1)
         TextButton(enabled = entries.isNotEmpty(), onClick = { confirming = true }) { Text("Clear list") }
     }
     if (confirming) AlertDialog(onDismissRequest = { confirming = false },
@@ -60,18 +61,36 @@ internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, 
             confirming = false
         }) { Text("Clear") } },
         dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } })
-    if (!enabled) Text("Enable ${site.label} in Settings to play these videos.")
-    if (entries.isEmpty()) Text(if (collection == HISTORY) "No videos watched yet." else "No videos queued.")
+    val offline = collection == DOWNLOADS
+    if (!enabled && !offline) Text("Enable ${site.label} in Settings to play these videos.")
+    if (entries.isEmpty()) Text(when (collection) {
+        HISTORY -> "No videos watched yet."
+        DOWNLOADS -> "Download a video from its player to watch offline."
+        else -> "Choose Save on a video to add it to your library."
+    })
+    val images = if (enabled && !offline) thumbnails(web, site) else null
+    val library by model.state.collectAsStateWithLifecycle()
+    val local = remember(library.items) { library.items.associateBy { it.uri } }
     val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(entries, key = { it.url }) { row ->
             val item = Listing(row.url, row.title, row.details, row.thumbnail)
-            Card(onClick = { selectVideo(item) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 3)
-                    Text(date.format(Date(row.added)), style = MaterialTheme.typography.bodySmall)
+            val file = local[row.localUri]
+            Column {
+                if (images != null) {
+                    VideoCard(site, item, images, collection == LATER, compact = true) { selectVideo(item) }
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (file != null) Box(Modifier.width(74.dp)) { Tile(file) { openSaved(file.uri) } }
+                    Column(Modifier.weight(1f).padding(10.dp)) {
+                        Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                        if (file != null) TextButton(onClick = { openSaved(file.uri) }) { Text("Play offline") }
+                        else if (offline) Text("File unavailable in the selected folder.")
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(date.format(Date(row.added)), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { app.updateList(site, collection, item, remove = true) }) {
-                        Text("Remove")
+                        Text(if (offline) "Remove from list" else "Remove")
                     }
                 }
             }

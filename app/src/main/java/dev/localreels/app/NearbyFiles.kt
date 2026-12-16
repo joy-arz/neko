@@ -1,6 +1,7 @@
 package dev.localreels.app
 
-import android.content.ContentResolver
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -65,8 +66,30 @@ internal class LocalSelection(private val app: LocalReelsApplication, private va
     override fun close() { sources.forEach { runCatching { it.close() } } }
 }
 
-internal suspend fun receiveFiles(resolver: ContentResolver, tree: Uri, wire: Wire, files: List<Entry>,
-                                  progress: (Int) -> Unit, published: () -> Unit) {
+private val transferLock = Mutex()
+internal fun LocalReelsApplication.partials() = File(noBackupFilesDir, "nearby-partials")
+
+internal suspend fun LocalReelsApplication.prunePartials(all: Boolean = false) = withContext(Dispatchers.IO) {
+    transferLock.withLock {
+        partials().listFiles()?.forEach {
+            if (all || System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.deleteRecursively()
+        }
+    }
+}
+
+internal suspend fun receiveFiles(app: LocalReelsApplication, tree: Uri, wire: Wire, files: List<Entry>,
+                                  progress: (Int) -> Unit, published: () -> Unit) = transferLock.withLock {
+    val resolver = app.contentResolver
+    val identity = ByteArrayOutputStream()
+    DataOutputStream(identity).use { out ->
+        out.writeUTF(wire.peerId)
+        out.writeUTF(tree.toString())
+        files.forEach { out.writeUTF(it.name); out.writeUTF(it.mime); out.writeLong(it.size) }
+    }
+    val key = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+    val work = File(app.partials(), key)
+    check(work.mkdirs() || work.isDirectory)
+    work.setLastModified(System.currentTimeMillis())
     val directory = savedDirectory(resolver, tree, "Received")
     val total = files.sumOf { it.size }
     val buffer = ByteArray(BLOCK)
@@ -81,24 +104,86 @@ internal suspend fun receiveFiles(resolver: ContentResolver, tree: Uri, wire: Wi
         val suffix = listOfNotNull(ext, MimeTypeMap.getSingleton().getExtensionFromMimeType(file.mime))
             .firstOrNull { it in allowed.split(' ') } ?: error("Unsupported media type")
         val stem = clean(file.name.substringBeforeLast('.'))
+        val partial = File(work, "${file.id}.partial")
+        val receipt = File(work, "${file.id}.uri")
+        val existing = if (receipt.exists()) Uri.parse(receipt.readText()) else null
+        if (existing != null && !partial.exists() && wire.peerSupportsResume) {
+            try {
+                requireNotNull(resolver.openInputStream(existing)).use { input ->
+                    partial.outputStream().use { out ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            out.write(buffer, 0, count)
+                        }
+                    }
+                }
+            } catch (_: IOException) { receipt.delete(); partial.delete() }
+            catch (_: SecurityException) { receipt.delete(); partial.delete() }
+        }
+        val resumed = RandomAccessFile(partial, "rw").use { disk ->
+            var offset = 0L
+            var reused = 0L
+            var verifying = wire.peerSupportsResume
+            while (offset < file.size) {
+                currentCoroutineContext().ensureActive()
+                val n = minOf(BLOCK.toLong(), file.size - offset).toInt()
+                if (verifying && disk.length() >= offset + n) {
+                    disk.readFully(buffer, 0, n)
+                    verifying = wire.verify(file, offset, buffer, n)
+                } else verifying = false
+                if (verifying) reused += n
+                else {
+                    if (disk.length() > offset) disk.setLength(offset)
+                    wire.read(file, offset, buffer, n, download = true)
+                    disk.write(buffer, 0, n)
+                }
+                offset += n
+                received += n
+                val percent = (received * 100 / total).toInt()
+                if (previous != percent) { previous = percent; progress(percent) }
+            }
+            disk.setLength(file.size)
+            disk.fd.sync()
+            reused
+        }
+        if (BuildConfig.DEBUG) android.util.Log.i("NearbyTransfer", "verifiedPrefix=$resumed downloaded=${file.size-resumed}")
+        val expected = wire.digest()
+        if (existing != null && receipt.exists()) {
+            val savedDigest = try {
+                resolver.openInputStream(existing)?.use { input ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        digest.update(buffer, 0, n)
+                    }
+                    digest.digest()
+                }
+            } catch (_: IOException) { null }
+            catch (_: SecurityException) { null }
+            if (savedDigest != null && MessageDigest.isEqual(expected, savedDigest)) {
+                partial.delete()
+                continue
+            }
+        }
+        currentCoroutineContext().ensureActive()
         val temp = requireNotNull(DocumentsContract.createDocument(resolver, directory,
             "application/octet-stream", "neko-${UUID.randomUUID()}.part"))
         var renamed = false
         try {
             requireNotNull(resolver.openOutputStream(temp, "w")).use { output ->
-                var offset = 0L
-                while (offset < file.size) {
-                    currentCoroutineContext().ensureActive()
-                    val n = minOf(BLOCK.toLong(), file.size - offset).toInt()
-                    wire.read(file, offset, buffer, n, download = true)
-                    output.write(buffer, 0, n)
-                    offset += n
-                    received += n
-                    val percent = (received * 100 / total).toInt()
-                    if (previous != percent) { previous = percent; progress(percent) }
+                partial.inputStream().use { input ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        output.write(buffer, 0, n)
+                    }
                 }
             }
-            val expected = wire.digest()
             val hash = MessageDigest.getInstance("SHA-256")
             requireNotNull(resolver.openInputStream(temp)).use { input ->
                 while (true) {
@@ -111,11 +196,15 @@ internal suspend fun receiveFiles(resolver: ContentResolver, tree: Uri, wire: Wi
             check(MessageDigest.isEqual(expected, hash.digest()))
             val name = availableName(resolver, directory, stem, suffix)
             currentCoroutineContext().ensureActive()
-            requireNotNull(DocumentsContract.renameDocument(resolver, temp, name))
+            val saved = requireNotNull(DocumentsContract.renameDocument(resolver, temp, name))
             renamed = true
             published()
+            receipt.writeText(saved.toString())
+            partial.delete()
         } finally {
             if (!renamed) runCatching { DocumentsContract.deleteDocument(resolver, temp) }
         }
     }
+    work.deleteRecursively()
+    Unit
 }

@@ -9,6 +9,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.font.FontWeight
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
@@ -123,6 +126,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
         }
     }
     var speed by remember { mutableFloatStateOf(visit.speed) }
+    var controls by remember(visit, attempt) { mutableStateOf(true) }
     var menu by remember(full, failure) { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     Surface(Modifier.fillMaxSize(), color = if (full) Color.Black else MaterialTheme.colorScheme.surface) {
@@ -206,10 +210,14 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                     }
                     AndroidView(factory = { PlayerView(it).apply {
                         setKeepContentOnPlayerReset(true)
+                        controllerShowTimeoutMs = 2600
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                            controls = visibility == android.view.View.VISIBLE
+                        })
                         this.player = player
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     } }, modifier = Modifier.fillMaxSize(), onRelease = { it.player = null })
-                    Column(Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
+                    if (controls || menu) Column(Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
                         TextButton(onClick = { menu = !menu }, colors = overlayColors()) {
                             Text(if (menu) "Close speeds" else "${speed}×")
                         }
@@ -225,38 +233,56 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                         }
                     }
                 }
-                TextButton(onClick = toggle, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding(),
+                if (controls && !menu) TextButton(onClick = toggle, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding(),
                     colors = overlayColors()) { Text(if (full) "Exit fullscreen" else "Fullscreen") }
             }
             if (!full) LazyColumn(state = visit.scroll, contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
-                    Text(entry.title, style = MaterialTheme.typography.titleLarge)
-                    if (entry.details.isNotBlank()) Text(entry.details)
-                    info?.category?.let { Text(it.title, color = MaterialTheme.colorScheme.primary) }
-                    info?.description?.takeIf { it.isNotBlank() }?.let { description ->
-                        Text(description, maxLines = if (expanded) Int.MAX_VALUE else 3,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Show less" else "Show more") }
-                    }
+                    Text(entry.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    val meta = listOf(entry.details, info?.category?.title.orEmpty()).filter { it.isNotBlank() }
+                    Text(meta.joinToString(" · ").ifEmpty { site.label }, Modifier.padding(top = 5.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 item {
-                    LaterButton(site, entry, entry.url in queued)
                     val folder = library.folder?.uri
                     val writable = model.writable(folder)
-                    val saved = saving?.entry?.url == entry.url && saving?.savedUri != null
-                    Button(enabled = url != null && saving?.running != true && !library.busy && !saved,
-                        onClick = {
-                            if (writable && url != null) model.save(site, entry, url, media)
-                            else picker.launch(folder?.let(Uri::parse))
-                        }) { Text(if (saved) "Saved" else "Save to phone") }
-                    if (!writable) Text("Choose a writable library folder to save videos in its Saved subfolder.")
+                    val downloads by remember(site) { app.lists.entries(site.name, DOWNLOADS) }
+                        .collectAsStateWithLifecycle(initialValue = emptyList())
+                    val saved = downloads.firstOrNull { it.url == entry.url }?.localUri
+                        ?.takeIf { uri -> library.items.any { it.uri == uri } }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LibraryActions(site, entry)
+                        FilledTonalButton(enabled = saved != null || (url != null && saving?.running != true && !library.busy),
+                            onClick = {
+                                when {
+                                    saved != null -> openSaved(saved)
+                                    writable && url != null -> model.save(site, entry, url, media)
+                                    else -> picker.launch(folder?.let(Uri::parse))
+                                }
+                            }) { Text(if (saved != null) "Play offline" else "Download") }
+                        LaterButton(site, entry, entry.url in queued)
+                    }
+                    if (!writable) Text("Choose a writable library folder to download videos.",
+                        style = MaterialTheme.typography.bodySmall)
                     SaveNotice(model, saving, openSaved)
                     library.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    info?.description?.takeIf { it.isNotBlank() }?.let { description ->
+                        Surface(onClick = { expanded = !expanded }, shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                            Column(Modifier.padding(14.dp)) {
+                                Text(description, maxLines = if (expanded) Int.MAX_VALUE else 2,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(if (expanded) "Show less" else "Show more", Modifier.padding(top = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
                 }
                 if (related.isNotEmpty()) item { Text("Related videos", style = MaterialTheme.typography.titleMedium) }
                 items(related, key = { it.url }) { item ->
-                    VideoCard(site, item, images, item.url in queued) { next(item) }
+                    VideoCard(site, item, images, item.url in queued, compact = true) { next(item) }
                 }
             }
         }

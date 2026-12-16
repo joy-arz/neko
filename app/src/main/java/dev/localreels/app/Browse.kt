@@ -5,6 +5,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -116,19 +123,18 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                     Site.entries.forEach { site ->
                         Choice(site.label, selected == site) {
                             selected = site
+                            collection = null
                             prefs.edit().putString("selected", site.name).apply()
                         }
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (collection == null) "Discover" else "Saved lists", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    for (name in listOf(HISTORY, LATER)) {
-                        TextButton(onClick = { collection = if (collection == name) null else name }) {
-                            Text(if (collection == name) "Close" else name)
-                        }
+                    TextButton(onClick = { collection = if (collection == null) SAVED else null }) {
+                        Text(if (collection == null) "Library" else "Discover")
+                    }
+                    IconButton(onClick = { collection = DOWNLOADS }) {
+                        Icon(Icons.Rounded.KeyboardArrowDown, "Downloads")
                     }
                 }
-                HorizontalDivider()
+                if (collection != null) LibraryTabs(selected, collection) { collection = it }
             }
             val active = collection
             if (active != null) {
@@ -162,6 +168,10 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
     val later by remember(site) { app.lists.entries(site.name, LATER) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val queued = remember(later) { later.mapTo(hashSetOf()) { it.url } }
     val images = thumbnails(web, site)
+    var sorting by remember { mutableStateOf(false) }
+    var order by rememberSaveable { mutableStateOf(NativeOrder.DEFAULT) }
+    var period by rememberSaveable { mutableStateOf(WindowFilter.ANY) }
+    val filter = NativeFilter(order, period)
     var draft by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     var categoryUrl by rememberSaveable { mutableStateOf<String?>(null) }
@@ -183,6 +193,12 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
         version++
     }
 
+    if (sorting) FilterDialog(site, filter, { sorting = false }) {
+        sorting = false
+        order = it.order
+        period = it.window
+        restart(category, query)
+    }
     if (browser) {
         val start = category?.url?.takeUnless { it.contains("/webmasters/") } ?: site.browserUrl(query)
         SiteView(site, start, { browser = false }, {
@@ -216,7 +232,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             try {
                 retryRefresh = refreshing
                 val result = web.load(site, true, query, if (refreshing) null else pages.next,
-                    category, app.catalog, refreshing)
+                    category, app.catalog, refreshing, filter)
                 if (refreshing && result.cached && pages.items.isNotEmpty()) {
                     error = "Refresh unavailable. Showing previous results."
                     return@LaunchedEffect
@@ -269,20 +285,23 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                 }) { Text(if (draft.trim() == query && imported == null) "Refresh" else "Search") }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Choice("All", category == null && query.isEmpty() && imported == null) { restart(null, "") } }
-                item { OutlinedButton(onClick = { directory = true }) { Text("Categories") } }
+                item {
+                    Choice(if (filter.active) order.label + if (period.key != null) " · ${period.label}" else "" else "Filters",
+                        filter.active && imported == null) { sorting = true }
+                }
+                item { Choice("All", category == null && query.isEmpty() && imported == null && !filter.active) {
+                    order = NativeOrder.DEFAULT
+                    period = WindowFilter.ANY
+                    restart(null, "")
+                } }
+                item { Choice("Categories", category != null) { directory = true } }
+                item { TextButton(onClick = { browser = true }) { Text("Site view") } }
                 items((listOfNotNull(category) + choices).distinctBy { it.url }.take(12), key = { it.url }) { option ->
                     Choice(option.title, category == option && imported == null) { restart(option, "") }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(when {
-                    imported != null -> "Imported links"
-                    pages.cached -> "Cached results"
-                    else -> "Web results"
-                }, Modifier.weight(1f))
-                OutlinedButton(onClick = { browser = true }) { Text("Site view") }
-            }
+            if (imported != null || pages.cached) Text(if (imported != null) "Imported links" else "Cached results",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             if (loading && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)
@@ -353,33 +372,49 @@ internal fun thumbnails(web: WebSources, site: Site): ImageLoader {
 }
 
 @Composable
-internal fun VideoCard(site: Site, item: Listing, images: ImageLoader, queued: Boolean, open: () -> Unit) {
-    Card(onClick = open, modifier = Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f), contentAlignment = Alignment.Center) {
-            var state by remember(item.thumbnail) { mutableStateOf(if (item.thumbnail == null) "missing" else "loading") }
-            item.thumbnail?.let { thumb ->
-                AsyncImage(model = thumb, imageLoader = images, contentDescription = null,
-                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
-                    onSuccess = { state = "ready" }, onError = { state = "missing" })
-            }
-            if (state == "loading") CircularProgressIndicator(Modifier.size(24.dp))
-            if (state == "missing") Text("Preview unavailable")
-            if (item.duration.isNotBlank()) {
-                Surface(Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                    shape = MaterialTheme.shapes.extraSmall, color = androidx.compose.ui.graphics.Color.Black.copy(alpha = .8f)) {
-                    Text(item.duration, Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelMedium)
-                }
-            }
+internal fun VideoCard(site: Site, item: Listing, images: ImageLoader, queued: Boolean,
+                       compact: Boolean = false, open: () -> Unit) {
+    val details = listOf(item.author, item.published).filter(String::isNotBlank).joinToString(" · ")
+        .ifBlank { item.details.takeUnless { it == item.duration }.orEmpty() }
+    val text: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(item.title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(details.ifBlank { site.label }, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
         }
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 3,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            val details = listOf(item.author, item.published).filter(String::isNotBlank).joinToString(" · ")
-                .ifBlank { if (item.duration.isBlank()) item.details else "" }
-            if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall)
-            LaterButton(site, item, queued)
+    }
+    val body = Modifier.fillMaxWidth().clickable(onClick = open)
+    if (compact) Row(body, verticalAlignment = Alignment.CenterVertically) {
+        Thumbnail(item, images, queued, Modifier.fillMaxWidth(.39f))
+        text(Modifier.weight(1f).padding(start = 10.dp))
+        LibraryActions(site, item, true)
+    } else Column(body) {
+        Thumbnail(item, images, queued, Modifier.fillMaxWidth())
+        Row(Modifier.padding(top = 10.dp, bottom = 6.dp)) {
+            Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+                contentAlignment = Alignment.Center) {
+                Text((item.author.ifBlank { site.label }).take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            text(Modifier.weight(1f).padding(start = 10.dp))
+            LibraryActions(site, item, true)
         }
+    }
+}
+
+@Composable
+private fun Thumbnail(item: Listing, images: ImageLoader, queued: Boolean, modifier: Modifier) {
+    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+        var failed by remember(item.thumbnail) { mutableStateOf(item.thumbnail == null) }
+        if (!failed) AsyncImage(model = item.thumbnail, imageLoader = images, contentDescription = null,
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), onError = { failed = true })
+        else Icon(Icons.Rounded.PlayArrow, "Preview unavailable")
+        if (queued) Icon(Icons.Rounded.Check, "Watch Later", Modifier.align(Alignment.TopEnd)
+            .padding(6.dp).background(Color.Black.copy(.75f), CircleShape).padding(3.dp).size(16.dp), tint = Color.White)
+        if (item.duration.isNotBlank()) Text(item.duration, Modifier.align(Alignment.BottomEnd).padding(6.dp)
+            .background(Color.Black.copy(.8f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+            color = Color.White, style = MaterialTheme.typography.labelMedium)
     }
 }

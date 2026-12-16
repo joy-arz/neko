@@ -37,13 +37,31 @@ class WatchStorageTest {
         }
     }
 
+    @Test fun membershipsAreIndependent() = runBlocking {
+        val id = UUID.randomUUID().toString()
+        for (site in Site.entries) {
+            val item = Listing(site.home + id, "Fixture", "")
+            val groups = listOf(SAVED, LIKED, LATER, id)
+            try {
+                groups.forEach { app.lists.put(item.record(site, it)) }
+                check(app.lists.memberships(site.name, item.url).first().toSet() == groups.toSet())
+                app.lists.remove(site.name, SAVED, item.url)
+                check(app.lists.memberships(site.name, item.url).first().toSet() == groups.drop(1).toSet())
+                check(id in app.lists.names(site.name).first())
+            } finally {
+                groups.forEach { app.lists.remove(site.name, it, item.url) }
+            }
+        }
+    }
+
     @Test fun saveBothToTestTree() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("saveFixtures") == "true")
         val model = LibraryModel(app)
         model.displayed()
         runBlocking {
             val state = withTimeout(20000) { model.state.first { !it.busy } }
-            check(state.folder?.name == "M4SaveTest")
+            val target = InstrumentationRegistry.getArguments().getString("fixtureFolder", "M4SaveTest")
+            check(state.folder?.name == target)
             val prefix = UUID.randomUUID().toString().take(8)
             for (site in Site.entries) {
                 val hls = site == Site.PORNHUB
@@ -67,6 +85,7 @@ class WatchStorageTest {
                 val saved = model.state.value.items.single { it.uri == status.savedUri }
                 check(saved.video && saved.relativePath == "Saved/${entry.title}.mp4")
                 check(app.library.items().any { it.uri == saved.uri })
+                check(app.lists.entries(site.name, DOWNLOADS).first().single { it.url == entry.url }.localUri == saved.uri)
                 if (!hls) {
                     driver.runOnMainSync { model.save(site, entry, url, media) }
                     val duplicate = withTimeout(30000) { model.saving.first { it != null && !it.running } }!!

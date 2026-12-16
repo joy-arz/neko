@@ -26,6 +26,12 @@ class MainActivity : ComponentActivity() {
     private val library: LibraryModel by viewModels()
 
     private var session by mutableIntStateOf(0)
+    private var transferRequest by mutableIntStateOf(0)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == OPEN_TRANSFER) transferRequest++
+    }
+
     private var feedVisible = false
 
     override fun onRestart() {
@@ -58,6 +64,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by library.state.collectAsStateWithLifecycle()
             val saving by library.saving.collectAsStateWithLifecycle()
+            val app = application as LocalReelsApplication
+            val received by app.received.collectAsStateWithLifecycle()
+            LaunchedEffect(received, state.busy, saving?.running) {
+                if (received > 0 && !state.busy && saving?.running != true && state.folder != null) {
+                    app.received.compareAndSet(received, 0L)
+                    library.scan(Uri.parse(state.folder!!.uri))
+                }
+            }
             val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
                 uri?.let { library.scan(it) }
             }
@@ -88,7 +102,8 @@ class MainActivity : ComponentActivity() {
             }
             var settings by rememberSaveable { mutableStateOf(false) }
             BackHandler(settings) { settings = false }
-            var sharing by rememberSaveable { mutableStateOf(false) }
+            var sharing by rememberSaveable { mutableStateOf(intent.action == OPEN_TRANSFER || app.nearby.protectedTransfer) }
+            LaunchedEffect(transferRequest) { if (transferRequest > 0) sharing = true }
             var seed by rememberSaveable { mutableStateOf<String?>(null) }
             val nearby: (dev.localreels.media.MediaItem?) -> Unit = { seed = it?.uri; sharing = true }
             val showFeed = !sharing && !settings && state.items.isNotEmpty() && !manage && !browse

@@ -192,16 +192,18 @@ class WebSources internal constructor(private val client: OkHttpClient) {
     }
 
     suspend fun load(site: Site, enabled: Boolean, query: String, next: String? = null,
-        category: Category? = null, cache: CatalogCache? = null, refresh: Boolean = false
+        category: Category? = null, cache: CatalogCache? = null, refresh: Boolean = false,
+        filter: NativeFilter = NativeFilter()
     ): Page = withContext(Dispatchers.IO) {
         check(enabled) { "Source disabled" }
         require(category == null || (query.isEmpty() && category.validFor(site)))
         require(next == null || site.allows(next))
-        val key = CatalogKey(site, query, category?.url, next)
+        val cursor = if (filter.active) "filter/${filter.order}/${filter.window}/${next.orEmpty()}" else next
+        val key = CatalogKey(site, query, category?.url, cursor)
         val previous = cache?.read(key)
         if (!refresh && previous?.fresh == true) return@withContext previous.page
         try {
-            val result = loadNetwork(site, query, next, category)
+            val result = loadNetwork(site, query, next, category, filter)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!result.cached) cache?.write(key, result)
             result
@@ -232,21 +234,22 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             }
         }
 
-    private suspend fun loadNetwork(site: Site, query: String, next: String?, category: Category?): Page {
+    private suspend fun loadNetwork(site: Site, query: String, next: String?, category: Category?, filter: NativeFilter): Page {
         val adapter = when (site) {
             Site.RULE34 -> Rule34
             Site.PORNHUB -> Pornhub
         }
-        val url = (next ?: category?.url)?.toHttpUrlOrNull() ?: adapter.first(query)
+        val base = (next ?: category?.url)?.toHttpUrlOrNull() ?: adapter.first(query)
+        val url = filter.apply(site, if (site == Site.RULE34) canonicalPage(site, base) else base)
         require(site.accepts(url))
-        if (site == Site.RULE34 && next == null && category == null && query.isBlank()) return ruleHome(url)
+        if (!filter.active && site == Site.RULE34 && next == null && category == null && query.isBlank()) return ruleHome(url)
         if (site == Site.RULE34) {
             val canonical = canonicalPage(site, url)
             return adapter.parse(canonical, fetch(canonical))
         }
-        val home = query.isBlank() && next == null && category == null
+        val home = !filter.active && query.isBlank() && next == null && category == null
         return try {
-            val result = hubListing(url, query, next == null && category == null)
+            val result = hubListing(url, query, !filter.active && next == null && category == null)
             if (home && result.items.isNotEmpty()) hubHome = System.nanoTime() to result
             result
         } catch (e: IOException) {

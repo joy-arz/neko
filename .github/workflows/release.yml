@@ -49,4 +49,11 @@ jobs:
       - name: Publish signed artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Nekö $GITHUB_REF_NAME" --notes "Most phones use Neko-arm64-v8a.apk. Use Neko-armeabi-v7a.apk for 32-bit ARM. Android 8 or later. Debug builds have a different signing certificate. Share photos and videos on private Wi-Fi from Library or the feed. Compare the pairing code, preview the offer and accept to save in Received. Keep Nearby open on both devices until the transfer finishes."
+        run: |
+          notes=".github/release-notes/$GITHUB_REF_NAME.md"
+          if [[ -f "$notes" ]]; then
+            args=(--notes-file "$notes")
+          else
+            args=(--generate-notes --notes "Most phones use Neko-arm64-v8a.apk. Use Neko-armeabi-v7a.apk for 32-bit ARM. Android 8 or later.")
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Nekö $GITHUB_REF_NAME" "${args[@]}"
