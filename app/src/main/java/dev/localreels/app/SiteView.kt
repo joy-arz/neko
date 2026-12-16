@@ -19,9 +19,27 @@ private const val LINKS = """
 (() => {
   const box = document.createElement('div');
   for (const a of Array.from(document.links).slice(0, 3000)) {
+    const album = a.closest('.album');
+    if (album && a.matches('a.album-link') && album.querySelector('.album-videos')) {
+      const row = document.createElement('div');
+      row.className = 'album';
+      const label = document.createElement('span');
+      label.className = 'album-videos';
+      const item = document.createElement('a');
+      item.href = a.href.slice(0, 2048);
+      item.className = 'album-link';
+      const poster = document.createElement('img');
+      poster.alt = (album.querySelector('.album-title')?.innerText || '').slice(0,300);
+      poster.src = a.querySelector('img')?.currentSrc || '';
+      item.appendChild(poster);
+      row.append(label, item);
+      box.appendChild(row);
+      if (box.children.length >= 250) break;
+      continue;
+    }
     const card = a.closest('.video-card,article.loop-video');
     if (a.closest('.notfound-videos')) continue;
-    if (!card && !/^(\/videos?\/\d+|\/view_video\.php)/.test(a.pathname)) continue;
+    if (!card && !a.pathname.startsWith("/watch/") && !/^(\/videos?\/\d+|\/view_video\.php)/.test(a.pathname)) continue;
     const link = document.createElement('a');
     link.href = a.href.slice(0, 2048);
     link.textContent = (a.title || a.querySelector('img')?.alt || a.innerText || '').trim().slice(0, 300);

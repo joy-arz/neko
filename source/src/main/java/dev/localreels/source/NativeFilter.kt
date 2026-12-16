@@ -12,6 +12,8 @@ enum class NativeOrder(val label: String, val rule: String?, val hub: String?) {
     FEATURED("Featured", null, "featured");
 
     fun supports(site: Site, searching: Boolean = false) = this == DEFAULT || when (site) {
+        Site.REDGIFS -> this == NEW || this == RATING
+        Site.EROME -> this == NEW
         Site.RULE34 -> rule != null
         Site.PORNHUB -> hub != null
         Site.KINGBOKEP -> searching && this == NEW
@@ -31,6 +33,8 @@ data class NativeFilter(val order: NativeOrder = NativeOrder.DEFAULT, val window
         if (!active) return url
         return url.newBuilder().apply {
             when {
+                site == Site.EROME -> if (url.encodedPath == "/search") setQueryParameter("o", "new")
+                    else encodedPath("/explore/new")
                 site == Site.KINGBOKEP -> setQueryParameter("sort", "desc")
                 site == Site.KANTOTPLUS -> setQueryParameter("filter", if (order == NativeOrder.NEW) "latest" else "random")
                 site == Site.RULE34 -> setQueryParameter("sort_by", order.rule)

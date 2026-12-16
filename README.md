@@ -13,7 +13,7 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 - Swipe vertically to change items. Tap the center of a video to pause or resume.
 - Double-tap the left or right third to skip five seconds. Hold the right third for temporary fast playback. Choose 2×, 2.5× or 3× in Settings.
 - Drag the bottom line to seek. Pinch photos to zoom. Open Library for the grid and folder controls.
-- In Browse, choose Sources to enable a website. Tap the source name to switch sites, the magnifier to search, or Categories to narrow the grid. KingBokep supports Newest during search. KantotPlus now goes to PinayHunter and supports Newest and Random. Saved, Liked, Watch Later, history and custom collections stay on the device. Downloads are stored in the selected folder under Saved.
+- In Browse, choose Sources to enable a website. Tap the source name to switch sites, the magnifier to search, or Categories to narrow the grid. KingBokep supports Newest during search. KantotPlus now goes to PinayHunter and supports Newest and Random. RedGIFs offers trending tags, Newest and Top rated. EroMe shows video albums with additional clips under **More in this album**. Saved, Liked, Watch Later, history and custom collections stay on the device. Downloads are stored in the selected folder under Saved.
 
 ## Nearby sharing
 

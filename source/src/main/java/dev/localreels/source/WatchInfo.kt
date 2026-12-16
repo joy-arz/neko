@@ -34,6 +34,8 @@ fun recommendations(site: Site, current: Listing, candidates: List<Listing>): Li
         if (!site.allows(item.url)) return null
         val url = item.url.toHttpUrl()
         return when (site) {
+            Site.REDGIFS -> RedGifs.id(url)
+            Site.EROME -> item.url.takeIf { Erome.isAlbum(url) }
             Site.RULE34 -> url.pathSegments.getOrNull(1)?.takeIf { url.pathSegments.first() in listOf("video", "videos") && it.toLongOrNull() != null }
             Site.KINGBOKEP, Site.KANTOTPLUS -> url.encodedPath.takeIf { site.videoPath(url) }
             Site.PORNHUB -> url.queryParameter("viewkey")?.takeIf { url.encodedPath == "/view_video.php" && it.isNotBlank() }

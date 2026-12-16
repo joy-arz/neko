@@ -280,7 +280,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                         }
                     }
                 }
-                if (related.isNotEmpty()) item { Text("Related videos", style = MaterialTheme.typography.titleMedium) }
+                if (related.isNotEmpty()) item { Text(if (site == Site.EROME && info?.related?.isNotEmpty() == true) "More in this album" else "Related videos", style = MaterialTheme.typography.titleMedium) }
                 items(related, key = { it.url }) { item ->
                     VideoCard(site, item, images, item.url in queued, compact = true) { next(item) }
                 }

@@ -13,6 +13,8 @@ internal fun Site.mediaAllowed(raw: String): Boolean {
     val url = raw.toHttpUrlOrNull() ?: return false
     if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
     return accepts(url) || when (this) {
+        Site.REDGIFS -> url.host == "media.redgifs.com"
+        Site.EROME -> Regex("[sv][0-9]+[.]erome[.]com").matches(url.host)
         Site.RULE34 -> url.host.endsWith(".rule34video.com") || url.host.endsWith(".boomio-cdn.com")
         Site.KINGBOKEP -> url.host == "assets.kingbokep.video" || url.host == "stream.kingbokep.video"
         Site.KANTOTPLUS -> url.host == "pinaysource.xyz"

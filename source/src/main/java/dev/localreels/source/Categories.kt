@@ -10,6 +10,8 @@ data class Category(val title: String, val url: String) {
         val target = url.toHttpUrlOrNull() ?: return false
         if (!site.accepts(target) || target.fragment != null || title.isBlank() || title.length > 100) return false
         return when (site) {
+            Site.REDGIFS -> target == RedGifs.search(title)
+            Site.EROME -> false
             Site.RULE34 -> target.encodedPath.matches(Regex("/categories/[^/]+/?")) && target.query == null
             Site.KINGBOKEP, Site.KANTOTPLUS -> target.encodedPath.matches(Regex("/category/[^/]+/?")) && target.query == null
             Site.PORNHUB -> when (target.encodedPath) {

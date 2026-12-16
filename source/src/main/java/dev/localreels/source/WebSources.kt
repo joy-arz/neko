@@ -21,11 +21,15 @@ enum class Site(val label: String, val home: String) {
     RULE34("Rule34Video", "https://rule34video.com/"),
     PORNHUB("Pornhub", "https://www.pornhub.com/"),
     KINGBOKEP("KingBokep", "https://kingbokep.tv/"),
-    KANTOTPLUS("KantotPlus · PinayHunter", "https://pinayhunter.org/");
+    KANTOTPLUS("KantotPlus · PinayHunter", "https://pinayhunter.org/"),
+    REDGIFS("RedGIFs", "https://www.redgifs.com/"),
+    EROME("EroMe", "https://www.erome.com/");
 
     fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
 
     fun browserUrl(query: String): String = when {
+        this == EROME -> Erome.first(query).toString()
+        this == REDGIFS -> RedGifs.search(query).toString()
         query.isBlank() -> home
         this == KINGBOKEP || this == KANTOTPLUS -> AdditionalSources(this).first(query).toString()
         this == RULE34 -> Rule34.first(query).toString()
@@ -67,11 +71,14 @@ private val video = Regex("/videos?/\\d+(?:/.*)?")
 fun parseListing(site: Site, address: String, body: String): Page {
     if (!site.allows(address)) throw UnsupportedPage()
     val url = address.toHttpUrl()
+    if (site == Site.EROME) return Erome.parse(url, body)
     if (site == Site.KINGBOKEP || site == Site.KANTOTPLUS) return AdditionalSources(site).parse(url, body)
     val doc = Jsoup.parse(body, url.toString())
     val entries = doc.select("a[href]").mapNotNull { link ->
         val target = link.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
         val watch = when (site) {
+            Site.REDGIFS -> RedGifs.id(target) != null
+            Site.EROME -> Erome.isAlbum(target)
             Site.RULE34 -> video.matches(target.encodedPath)
             Site.KINGBOKEP, Site.KANTOTPLUS -> site.videoPath(target)
             Site.PORNHUB -> target.encodedPath == "/view_video.php" && !target.queryParameter("viewkey").isNullOrBlank()
@@ -148,6 +155,7 @@ internal object Pornhub : Adapter {
 class WebSources internal constructor(private val client: OkHttpClient) {
     constructor(encryptedDns: Boolean = false) : this(sourceClient(encryptedDns))
 
+    private val red = RedGifs { url, token -> requestOnce(url, token) }
     @Volatile private var lastHome: Pair<Long, Page>? = null
 
     @Volatile private var hubHome: Pair<Long, Page>? = null
@@ -156,7 +164,8 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         when (site) {
             Site.RULE34 -> lastHome = null
             Site.PORNHUB -> hubHome = null
-            Site.KINGBOKEP, Site.KANTOTPLUS -> Unit
+            Site.REDGIFS -> red.clear()
+            Site.KINGBOKEP, Site.KANTOTPLUS, Site.EROME -> Unit
         }
     }
 
@@ -183,13 +192,18 @@ class WebSources internal constructor(private val client: OkHttpClient) {
 
     suspend fun resolve(site: Site, listing: Listing): String = withContext(Dispatchers.IO) {
         if (!site.allows(listing.url)) throw UnsupportedPage()
+        if (site == Site.EROME || site == Site.REDGIFS) return@withContext watch(site, listing).stream
         val html = fetch(listing.url.toHttpUrl())
         findStream(site, listing.url, html) ?: throw UnsupportedPage()
     }
 
     suspend fun watch(site: Site, listing: Listing): WatchInfo = withContext(Dispatchers.IO) {
         if (!site.allows(listing.url)) throw UnsupportedPage()
-        parseWatch(site, listing, fetch(listing.url.toHttpUrl()))
+        when (site) {
+            Site.REDGIFS -> red.watch(listing)
+            Site.EROME -> Erome.watch(listing, fetch(listing.url.toHttpUrl()))
+            else -> parseWatch(site, listing, fetch(listing.url.toHttpUrl()))
+        }
     }
 
     fun mediaClient(site: Site, referer: String = site.home): OkHttpClient {
@@ -226,14 +240,16 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             val previous = cache.read(key)
             if (previous?.fresh == true) return@withContext previous.page.categories
             try {
-                val url = site.home + when (site) {
-                    Site.PORNHUB -> "webmasters/categories"
-                    Site.KANTOTPLUS -> ""
-                    else -> "categories/"
+                if (site == Site.EROME) return@withContext emptyList()
+                val values = if (site == Site.REDGIFS) red.directory() else {
+                    val url = site.home + when (site) {
+                        Site.PORNHUB -> "webmasters/categories"
+                        Site.KANTOTPLUS -> ""
+                        else -> "categories/"
+                    }
+                    val body = fetch(url.toHttpUrl())
+                    if (site != Site.PORNHUB) categoryLinks(site, Jsoup.parse(body, url)) else hubDirectory(body)
                 }
-                val body = fetch(url.toHttpUrl())
-                val values = if (site != Site.PORNHUB) categoryLinks(site, Jsoup.parse(body, url))
-                    else hubDirectory(body)
                 if (values.isEmpty()) throw UnsupportedPage()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 cache.write(key, Page(emptyList(), null, categories = values))
@@ -246,6 +262,8 @@ class WebSources internal constructor(private val client: OkHttpClient) {
 
     private suspend fun loadNetwork(site: Site, query: String, next: String?, category: Category?, filter: NativeFilter): Page {
         val adapter = when (site) {
+            Site.REDGIFS -> return red.load(query, next, category, filter)
+            Site.EROME -> Erome
             Site.RULE34 -> Rule34
             Site.PORNHUB -> Pornhub
             Site.KINGBOKEP, Site.KANTOTPLUS -> AdditionalSources(site)
@@ -312,8 +330,13 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         throw IOException("Listing redirect limit reached")
     }
 
-    private suspend fun requestOnce(url: HttpUrl): String {
-        val call = client.newCall(Request.Builder().url(url).build())
+    private suspend fun requestOnce(url: HttpUrl, token: String? = null): String {
+        val call = client.newCall(Request.Builder().url(url).apply {
+            if (token != null) {
+                require(url.isHttps && url.host == "api.redgifs.com" && url.port == 443)
+                header("Authorization", "Bearer $token")
+            }
+        }.build())
         return suspendCancellableCoroutine<String> { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {

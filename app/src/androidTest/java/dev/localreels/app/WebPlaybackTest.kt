@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
 class WebPlaybackTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun redVideo() = live(Site.REDGIFS)
+    @Test fun eromeVideo() = live(Site.EROME)
     @Test fun ruleVideo() = live(Site.RULE34)
     @Test fun hubVideo() = live(Site.PORNHUB)
     @Test fun kingVideo() = live(Site.KINGBOKEP)

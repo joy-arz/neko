@@ -7,6 +7,8 @@ import org.junit.Test
 import java.io.IOException
 
 class LiveMediaTest {
+    @Test fun redMedia() = verify(Site.REDGIFS)
+    @Test fun eromeMedia() = verify(Site.EROME)
     @Test fun ruleHomeAndMedia() = verify(Site.RULE34)
     @Test fun hubHomeAndMedia() = verify(Site.PORNHUB)
     @Test fun kingHomeAndMedia() = verify(Site.KINGBOKEP)

@@ -341,7 +341,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                     period = WindowFilter.ANY
                     restart(null, "")
                 } }
-                item { Choice(category?.title ?: "Categories", category != null) { directory = true } }
+                if (site != Site.EROME) item { Choice(category?.title ?: if (site == Site.REDGIFS) "Trending tags" else "Categories", category != null) { directory = true } }
                 item { TextButton(onClick = { browser = true }) { Text("Site view") } }
                 items(choices.filter { it != category }.take(12), key = { it.url }) { option ->
                     Choice(option.title, false) { restart(option, "") }
@@ -390,7 +390,7 @@ private fun CategoryDialog(site: Site, web: WebSources, cache: CatalogCache, sug
             loading = false
         }
     }
-    AlertDialog(onDismissRequest = dismiss, title = { Text("Categories") },
+    AlertDialog(onDismissRequest = dismiss, title = { Text(if (site == Site.REDGIFS) "Trending tags" else "Categories") },
         text = {
             Column {
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
