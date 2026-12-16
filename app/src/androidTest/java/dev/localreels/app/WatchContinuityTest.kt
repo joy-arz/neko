@@ -198,7 +198,7 @@ class WatchContinuityTest {
             main {
                 val model = ViewModelProvider(activity)[LibraryModel::class.java]
                 activity.setContent {
-                    Watch(site, entry, web, model, page.items, thumbnails(web, site), {}, {})
+                    Watch(site, entry, web, model, page.items, thumbnails(web, site), openSaved = {}, close = {})
                 }
             }
             exercise(false)
