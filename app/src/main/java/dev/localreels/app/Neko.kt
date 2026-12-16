@@ -1,3 +1,4 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.localreels.app
 
 import android.content.Context
@@ -34,18 +35,23 @@ import coil3.request.ImageRequest
 import coil3.video.videoFrameMicros
 import dev.localreels.media.MediaItem
 
-private val ink = Color(0xFF18131D)
-private val cream = Color(0xFFFFF5EF)
-private val coral = Color(0xFFFF927C)
-private val plum = Color(0xFF302538)
-private val lilac = Color(0xFFD5C0F7)
+internal val ink = Color(0xFF070809)
+internal val orange = Color(0xFFFF9F43)
+internal val graphite = Color(0xFF1A1B1E)
+internal val edge = Color(0xFF817E79)
+private val cream = Color(0xFFFFF9F1)
+private val muted = Color(0xFFD2CEC7)
 private val palette = darkColorScheme(
     background = ink, surface = ink, onBackground = cream, onSurface = cream,
-    surfaceContainer = plum, surfaceVariant = plum, surfaceContainerHighest = plum,
-    surfaceContainerLow = Color(0xFF241D2B), onSurfaceVariant = Color(0xFFDFD1E1),
-    primary = coral, onPrimary = ink, primaryContainer = coral, onPrimaryContainer = ink,
-    secondary = lilac, secondaryContainer = lilac, onSecondaryContainer = ink,
-    outline = Color(0xFF98889F), outlineVariant = Color(0xFF493A51)
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF111214),
+    surfaceContainer = graphite, surfaceContainerHigh = Color(0xFF222326),
+    surfaceContainerHighest = Color(0xFF2C2D30), surfaceVariant = graphite, onSurfaceVariant = muted,
+    primary = orange, onPrimary = ink, primaryContainer = Color(0xFF502B08),
+    onPrimaryContainer = Color(0xFFFFDBB6), surfaceTint = Color.Transparent,
+    secondary = Color(0xFFFFBA74), onSecondary = ink,
+    secondaryContainer = Color(0xFF303135), onSecondaryContainer = cream,
+    outline = edge, outlineVariant = Color(0xFF504E4B),
+    inverseSurface = cream, inverseOnSurface = ink, inversePrimary = Color(0xFF884400)
 )
 private val type = Typography(
     headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold,
@@ -63,10 +69,10 @@ internal fun NekoTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-internal fun Brand() {
+internal fun Brand(compact: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Image(painterResource(R.drawable.neko), null, Modifier.size(34.dp))
-        Text("Nekö", style = MaterialTheme.typography.headlineSmall)
+        if (!compact) Text("Nekö", style = MaterialTheme.typography.headlineSmall)
     }
 }
 
@@ -80,9 +86,12 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
         Column(Modifier.safeDrawingPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Brand()
+                val compact = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f ||
+                    windowWidth() < 360.dp
+                Brand(compact)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { nearby(null) }) { Text("Nearby") }
+                if (compact) Tool(Icons.Rounded.Share, "Nearby") { nearby(null) }
+                else TextButton(onClick = { nearby(null) }) { Text("Nearby") }
                 if (folder != null) TextButton(onClick = browse) { Text("Browse") }
                 Tool(Icons.Rounded.Settings, "Settings", settings)
             }
@@ -124,11 +133,11 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                                     val videoCount = pluralStringResource(R.plurals.videos, videos, videos)
                                     val photoCount = pluralStringResource(R.plurals.photos, photos, photos)
                                     Text("$videoCount   /   $photoCount",
-                                        color = lilac, style = MaterialTheme.typography.bodySmall)
+                                        color = muted, style = MaterialTheme.typography.bodySmall)
                                 }
                                 IconButton(onClick = scan, enabled = enabled) { Icon(Icons.Rounded.Refresh, "Rescan") }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = resume, enabled = state.items.isNotEmpty()) {
                                     Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
                                     Text("Open feed")
@@ -137,7 +146,7 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                             }
                         }
                         if (state.items.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("All", "Videos", "Photos").forEachIndexed { i, name ->
                                     Choice(name, filter == i) { filter = i }
                                 }
@@ -161,7 +170,7 @@ internal fun Tile(file: MediaItem, share: (() -> Unit)? = null, open: () -> Unit
             size(360, 480)
         }.build()
     }
-    Box(Modifier.aspectRatio(.8f).clip(RoundedCornerShape(8.dp)).background(plum)
+    Box(Modifier.aspectRatio(.8f).clip(RoundedCornerShape(8.dp)).background(graphite)
         .combinedClickable(onClick = open, onLongClickLabel = "Share nearby", onLongClick = share)) {
         var failed by remember { mutableStateOf(false) }
         AsyncImage(request, file.name, app.images, Modifier.fillMaxSize(),
@@ -169,7 +178,7 @@ internal fun Tile(file: MediaItem, share: (() -> Unit)? = null, open: () -> Unit
         if (failed) Column(Modifier.align(Alignment.Center).padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Text(file.name.substringAfterLast('.', "").uppercase().take(5),
-                color = lilac, style = MaterialTheme.typography.titleMedium)
+                color = muted, style = MaterialTheme.typography.titleMedium)
             Text(file.name, style = MaterialTheme.typography.labelMedium, maxLines = 2,
                 overflow = TextOverflow.Ellipsis)
         }
@@ -192,12 +201,12 @@ internal fun Preferences(close: () -> Unit, updates: Updates) {
             Section {
                 Text("Hold speed", style = MaterialTheme.typography.titleMedium)
                 Text("Hold the right side of a video to speed up. Release to return to normal.")
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(2f, 2.5f, 3f).forEach { rate ->
-                        FilterChip(speed == rate, {
+                        Choice("${rate.toString().removeSuffix(".0")}×", speed == rate) {
                             speed = rate
                             prefs.edit().putFloat("boost", rate).apply()
-                        }, { Text("${rate.toString().removeSuffix(".0")}×") }, Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -213,12 +222,12 @@ internal fun Preferences(close: () -> Unit, updates: Updates) {
 @Composable
 private fun WelcomeArt() {
     Box(Modifier.fillMaxWidth().height(218.dp).background(
-        Brush.radialGradient(listOf(Color(0xFF593851), ink))), contentAlignment = Alignment.Center) {
+        Brush.radialGradient(listOf(Color(0xFF512B0D), ink))), contentAlignment = Alignment.Center) {
         for (i in listOf(-1, 1, 0)) {
             val colors = when (i) {
-                -1 -> listOf(Color(0xFF817BBF), Color(0xFF403B66))
-                1 -> listOf(Color(0xFFFFBE89), Color(0xFFB75472))
-                else -> listOf(Color(0xFF473550), Color(0xFF2B2237))
+                -1 -> listOf(Color(0xFFA2ADBB), Color(0xFF344153))
+                1 -> listOf(Color(0xFFFFBE89), Color(0xFFD86217))
+                else -> listOf(Color(0xFF41382D), Color(0xFF121315))
             }
             Box(Modifier.offset(x = (i * 66).dp, y = if (i == 0) 0.dp else 10.dp)
                 .rotate(i * 14f).size(120.dp, 160.dp).shadow(14.dp, RoundedCornerShape(20.dp))

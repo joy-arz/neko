@@ -23,11 +23,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
+internal fun windowWidth() = with(androidx.compose.ui.platform.LocalDensity.current) {
+    androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp()
+}
+
+@Composable
 internal fun Tool(icon: ImageVector, label: String, action: () -> Unit) {
     IconButton(onClick = action) {
-        Box(Modifier.size(40.dp).background(Color(0xFF302633), RoundedCornerShape(15.dp))
+        Box(Modifier.size(40.dp).background(graphite, RoundedCornerShape(15.dp))
             .border(1.dp, Color.White.copy(alpha = .09f), RoundedCornerShape(15.dp)),
-            contentAlignment = Alignment.Center) { Icon(icon, label, tint = Color(0xFFFFB49F)) }
+            contentAlignment = Alignment.Center) { Icon(icon, label, tint = orange) }
     }
 }
 
@@ -36,7 +41,7 @@ internal fun ModeBar(web: Boolean, switch: () -> Unit, library: () -> Unit, shar
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         IconButton(onClick = library) {
-            Box(Modifier.size(40.dp).background(Color(0xEA261F2B), CircleShape)
+            Box(Modifier.size(40.dp).background(graphite.copy(.96f), CircleShape)
                 .border(1.dp, Color.White.copy(.16f), CircleShape), contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(19.dp).semantics { contentDescription = "Library" }) {
                     val edge = size.width * .43f
@@ -47,21 +52,24 @@ internal fun ModeBar(web: Boolean, switch: () -> Unit, library: () -> Unit, shar
             }
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            Row(Modifier.widthIn(max = 226.dp).shadow(6.dp, CircleShape)
-                .background(Color(0xF0251E2A), CircleShape).border(1.dp, Color.White.copy(.19f), CircleShape)
+            val large = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f
+            Row(Modifier.widthIn(max = if (large) 320.dp else 226.dp).shadow(6.dp, CircleShape)
+                .background(graphite.copy(.97f), CircleShape).border(1.dp, Color.White.copy(.19f), CircleShape)
                 .padding(horizontal = 4.dp).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 listOf("Feed", "Browse").forEachIndexed { i, label ->
                     val active = web == (i == 1)
-                    val tone = if (active) Color(0xFF231721) else Color(0xFFF6EAF2)
-                    Row(Modifier.weight(1f).height(48.dp).clip(CircleShape)
+                    val tone = if (active) ink else Color.White
+                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
                         .selectable(active, role = Role.Tab) { if (!active) switch() }
-                        .padding(vertical = 4.dp).fillMaxHeight()
-                        .then(if (active) Modifier.background(Brush.horizontalGradient(
-                            listOf(Color(0xFFFFB39D), Color(0xFFFF8B78))), CircleShape) else Modifier),
+                        .padding(vertical = 4.dp)
+                        .then(if (active) Modifier.background(orange, CircleShape) else Modifier)
+                        .heightIn(min = 40.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Icon(if (i == 0) Icons.Rounded.PlayArrow else Icons.Rounded.Search, null,
-                            Modifier.size(17.dp), tint = tone)
-                        Spacer(Modifier.width(3.dp))
+                        if (!large) {
+                            Icon(if (i == 0) Icons.Rounded.PlayArrow else Icons.Rounded.Search, null,
+                                Modifier.size(17.dp), tint = tone)
+                            Spacer(Modifier.width(3.dp))
+                        }
                         Text(label, color = tone, style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold, maxLines = 1)
                     }
@@ -76,7 +84,7 @@ internal fun ModeBar(web: Boolean, switch: () -> Unit, library: () -> Unit, shar
 @Composable
 internal fun Section(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().background(Brush.linearGradient(
-        listOf(Color(0xFF382A3C), Color(0xFF241F2D))), RoundedCornerShape(24.dp))
+        listOf(Color(0xFF242528), Color(0xFF121315))), RoundedCornerShape(24.dp))
         .border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(24.dp)).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
 }
@@ -86,8 +94,8 @@ internal fun Choice(label: String, active: Boolean, action: () -> Unit) {
     FilterChip(selected = active, onClick = action, shape = CircleShape,
         leadingIcon = if (active) ({ Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }) else null,
         label = { Text(label, maxLines = 1) },
-        colors = FilterChipDefaults.filterChipColors(containerColor = Color(0xFF27212D),
-            selectedContainerColor = Color(0xFF553239), selectedLabelColor = Color(0xFFFFBAA9),
-            selectedLeadingIconColor = Color(0xFFFFBAA9)),
-        border = BorderStroke(1.dp, if (active) Color(0xFFBB7066) else Color(0xFF493C50)))
+        colors = FilterChipDefaults.filterChipColors(containerColor = graphite,
+            selectedContainerColor = Color(0xFF40250E), selectedLabelColor = Color(0xFFFFBB76),
+            selectedLeadingIconColor = Color(0xFFFFBB76)),
+        border = BorderStroke(1.dp, if (active) orange else edge))
 }

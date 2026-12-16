@@ -66,7 +66,9 @@ internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, 
     if (entries.isEmpty()) Text(when (collection) {
         HISTORY -> "No videos watched yet."
         DOWNLOADS -> "Download a video from its player to watch offline."
-        else -> "Choose Save on a video to add it to your library."
+        LIKED -> "Tap Like under a video to find it here."
+        LATER -> "Choose Watch Later on a video to queue it here."
+        else -> "Choose Save on a video to add it to this list."
     })
     val images = if (enabled && !offline) thumbnails(web, site) else null
     val library by model.state.collectAsStateWithLifecycle()

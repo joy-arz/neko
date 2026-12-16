@@ -18,6 +18,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -127,7 +129,8 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
                                 if (!it) nearby.close()
                                 else if (Build.VERSION.SDK_INT >= 37) permission.launch("android.permission.ACCESS_LOCAL_NETWORK")
                                 else nearby.enable(label)
-                            }, enabled = !off || (label.isNotBlank() && model.writable(folder)))
+                            }, modifier = Modifier.semantics { contentDescription = "Visible on Wi-Fi" },
+                                enabled = !off || (label.isNotBlank() && model.writable(folder)))
                         }
                         if (ready) Text(state.address, color = MaterialTheme.colorScheme.primary)
                         Text("Both devices need the same Wi-Fi. Your name is visible while this screen is open.",
@@ -141,9 +144,16 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
                     if (partials) Section {
                         Text("Paused transfers", style = MaterialTheme.typography.titleMedium)
                         Text("Pair again and accept the same selection to resume. Matching blocks stay on this device.")
-                        TextButton(onClick = { scope.launch { app.prunePartials(true); partials = false } }) {
-                            Text("Discard partial files")
-                        }
+                        var discard by remember { mutableStateOf(false) }
+                        TextButton(onClick = { discard = true }) { Text("Discard partial files") }
+                        if (discard) AlertDialog(onDismissRequest = { discard = false },
+                            title = { Text("Discard all paused transfers?") },
+                            text = { Text("You’ll need to start these transfers over. Completed files will stay on your phone.") },
+                            dismissButton = { TextButton(onClick = { discard = false }) { Text("Cancel") } },
+                            confirmButton = { TextButton(onClick = {
+                                discard = false
+                                scope.launch { app.prunePartials(true); partials = false }
+                            }) { Text("Discard all") } })
                     }
                     if (library.items.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

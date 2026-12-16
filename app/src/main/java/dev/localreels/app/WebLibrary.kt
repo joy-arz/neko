@@ -1,6 +1,6 @@
 package dev.localreels.app
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -24,11 +24,13 @@ private val builtIn = listOf(SAVED, LIKED, LATER, HISTORY, DOWNLOADS)
 internal fun LibraryTabs(site: Site, selected: String?, choose: (String?) -> Unit) {
     val app = LocalContext.current.applicationContext as LocalReelsApplication
     val names by remember(site) { app.lists.names(site.name) }.collectAsStateWithLifecycle(emptyList())
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Choice("Discover", selected == null) { choose(null) }
-        (builtIn + names).distinct().forEach { name ->
-            Choice(name, name == selected) { choose(name) }
-        }
+    val groups = (builtIn + names + listOfNotNull(selected)).distinct()
+    val scroll = rememberLazyListState()
+    LaunchedEffect(selected, groups, windowWidth(), androidx.compose.ui.platform.LocalDensity.current.fontScale) {
+        scroll.scrollToItem(groups.indexOf(selected).coerceAtLeast(0))
+    }
+    LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(groups, key = { it }) { name -> Choice(name, name == selected) { choose(name) } }
     }
 }
 
@@ -73,6 +75,8 @@ internal fun LibraryActions(site: Site, item: Listing, compact: Boolean = false)
             val valid = name.isNotEmpty() && (names + builtIn + "Discover").none { it.equals(name, true) }
             OutlinedTextField(draft, { draft = it.take(40) }, singleLine = true,
                 label = { Text("New library") }, modifier = Modifier.fillMaxWidth())
+            if (name.isNotEmpty() && !valid) Text("Choose a different library name.",
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Button(enabled = valid, onClick = { app.updateList(site, name, item); draft = "" },
                 modifier = Modifier.padding(top = 10.dp)) { Text("Create and add") }
         }
@@ -87,7 +91,7 @@ internal fun FilterDialog(site: Site, current: NativeFilter, close: () -> Unit, 
         Column(Modifier.verticalScroll(rememberScrollState())) {
             NativeOrder.entries.filter { it.supports(site) }.forEach { value ->
                 Surface(onClick = { order = value; if (order == NativeOrder.DEFAULT) window = WindowFilter.ANY }) {
-                    Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(value == order, null)
                         Text(value.label, Modifier.padding(start = 14.dp))
                     }
@@ -95,7 +99,8 @@ internal fun FilterDialog(site: Site, current: NativeFilter, close: () -> Unit, 
             }
             if (site == Site.PORNHUB && order != NativeOrder.DEFAULT) {
                 Text("Period", style = MaterialTheme.typography.titleMedium)
-                WindowFilter.entries.chunked(2).forEach { options ->
+                val perRow = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f) 1 else 2
+                WindowFilter.entries.chunked(perRow).forEach { options ->
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         options.forEach { v -> Choice(v.label, window == v) { window = v } }
                     }

@@ -2,9 +2,9 @@ package dev.localreels.app
 
 import android.content.Context
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
@@ -118,20 +118,47 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                     }
                     return@Column
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Site.entries.forEach { site ->
-                        Choice(site.label, selected == site) {
-                            selected = site
-                            collection = null
-                            prefs.edit().putString("selected", site.name).apply()
+                val chooseSite: (Site) -> Unit = { site ->
+                    selected = site
+                    collection = null
+                    prefs.edit().putString("selected", site.name).apply()
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val narrow = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.1f ||
+                        windowWidth() < 380.dp
+                    if (narrow) {
+                        var showSites by remember { mutableStateOf(false) }
+                        Box(Modifier.weight(1f)) {
+                            TextButton(onClick = { showSites = true }) {
+                                Text(selected.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false))
+                                Icon(Icons.Rounded.ArrowDropDown, "Choose source")
+                            }
+                            DropdownMenu(expanded = showSites, onDismissRequest = { showSites = false }) {
+                                Site.entries.forEach { site ->
+                                    DropdownMenuItem(text = { Text(site.label) }, onClick = {
+                                        showSites = false
+                                        chooseSite(site)
+                                    })
+                                }
+                            }
                         }
+                    } else {
+                        Site.entries.forEach { site ->
+                            Choice(site.label, selected == site) { chooseSite(site) }
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
-                    TextButton(onClick = { collection = if (collection == null) SAVED else null }) {
+                    if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.55f || windowWidth() < 340.dp) {
+                        if (collection == null) Tool(Icons.Rounded.List, "Library") { collection = SAVED }
+                        else Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Discover") { collection = null }
+                    } else TextButton(onClick = { collection = if (collection == null) SAVED else null }) {
                         Text(if (collection == null) "Library" else "Discover")
                     }
                     IconButton(onClick = { collection = DOWNLOADS }) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, "Downloads")
+                        Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_download), "Downloads",
+                            tint = if (collection == DOWNLOADS) orange else MaterialTheme.colorScheme.onSurface)
                     }
                 }
                 if (collection != null) LibraryTabs(selected, collection) { collection = it }
@@ -276,7 +303,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(draft, { draft = it.take(160) }, Modifier.weight(1f),
-                    placeholder = { Text("Search ${site.label}") }, singleLine = true,
+                    label = { Text("Search ${site.label}", maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
                     leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(20.dp))
                 TextButton(onClick = {
                     val term = draft.trim()
