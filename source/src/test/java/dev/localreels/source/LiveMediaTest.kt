@@ -9,6 +9,8 @@ import java.io.IOException
 class LiveMediaTest {
     @Test fun ruleHomeAndMedia() = verify(Site.RULE34)
     @Test fun hubHomeAndMedia() = verify(Site.PORNHUB)
+    @Test fun kingHomeAndMedia() = verify(Site.KINGBOKEP)
+    @Test fun kantotHomeAndMedia() = verify(Site.KANTOTPLUS)
 
     private fun verify(site: Site) {
         assumeTrue(System.getenv("LOCAL_REELS_LIVE") == "1")

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.shape.CircleShape
@@ -76,8 +77,10 @@ internal fun Brand(compact: Boolean = false) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: SaveStatus?,
+    files: List<MediaItem>, filter: LibraryFilter, favorites: Set<String>, change: (LibraryFilter) -> Unit,
     choose: () -> Unit, scan: () -> Unit, browse: () -> Unit, settings: () -> Unit,
     nearby: (MediaItem?) -> Unit, resume: () -> Unit, open: (String) -> Unit) {
     val enabled = !state.busy && saving?.running != true
@@ -95,7 +98,7 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                 if (folder != null) TextButton(onClick = browse) { Text("Browse") }
                 Tool(Icons.Rounded.Settings, "Settings", settings)
             }
-            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (state.busy && folder == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             SaveNotice(model, saving, open)
             state.error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
             if (folder == null) {
@@ -115,47 +118,55 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
                 }
                 return@Column
             }
-            var filter by remember(folder) { mutableIntStateOf(0) }
-            val files = remember(state.items, filter) {
-                state.items.filter { filter == 0 || (filter == 1) == it.video }
-            }
-            LazyVerticalGrid(columns = GridCells.Adaptive(108.dp), contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(Modifier.padding(horizontal = 4.dp)) {
-                        Section {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(folder.name, style = MaterialTheme.typography.headlineSmall,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val videos = remember(state.items) { state.items.count { it.video } }
-                                    val photos = state.items.size - videos
-                                    val videoCount = pluralStringResource(R.plurals.videos, videos, videos)
-                                    val photoCount = pluralStringResource(R.plurals.photos, photos, photos)
-                                    Text("$videoCount   /   $photoCount",
-                                        color = muted, style = MaterialTheme.typography.bodySmall)
+            val grid = rememberLazyGridState()
+            LaunchedEffect(folder.uri, filter) { grid.scrollToItem(0) }
+            PullToRefreshBox(isRefreshing = state.busy, onRefresh = { if (enabled) scan() },
+                modifier = Modifier.weight(1f)) {
+                LazyVerticalGrid(columns = GridCells.Adaptive(108.dp), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(Modifier.padding(horizontal = 4.dp)) {
+                            Section {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(folder.name, style = MaterialTheme.typography.headlineSmall,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val videos = remember(files) { files.count { it.video } }
+                                        val photos = files.size - videos
+                                        val videoCount = pluralStringResource(R.plurals.videos, videos, videos)
+                                        val photoCount = pluralStringResource(R.plurals.photos, photos, photos)
+                                        Text("$videoCount   /   $photoCount",
+                                            color = muted, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    IconButton(onClick = scan, enabled = enabled) { Icon(Icons.Rounded.Refresh, "Rescan") }
                                 }
-                                IconButton(onClick = scan, enabled = enabled) { Icon(Icons.Rounded.Refresh, "Rescan") }
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = resume, enabled = files.isNotEmpty()) {
+                                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                        Text("Open feed")
+                                    }
+                                    TextButton(onClick = choose, enabled = enabled) { Text("Change folder") }
+                                }
                             }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = resume, enabled = state.items.isNotEmpty()) {
-                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                                    Text("Open feed")
-                                }
-                                TextButton(onClick = choose, enabled = enabled) { Text("Change folder") }
+                            if (state.items.isNotEmpty() || filter.restricted) {
+                                LibraryTools(state.items, filter, change)
+                            }
+                            if (files.isEmpty() && !state.busy) {
+                                Text(when {
+                                    state.items.isEmpty() -> "No media here. Add photos or videos and pull down to refresh."
+                                    filter.favoritesOnly -> "No matching favorites. Tap a heart on a photo or video to add it."
+                                    else -> "No matches. Try a different type or folder."
+                                }, Modifier.padding(vertical = 12.dp))
                             }
                         }
-                        if (state.items.isNotEmpty()) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf("All", "Videos", "Photos").forEachIndexed { i, name ->
-                                    Choice(name, filter == i) { filter = i }
-                                }
-                            }
+                    }
+                    items(files, key = { it.uri }) { file ->
+                        Box {
+                            Tile(file, { nearby(file) }) { open(file.uri) }
+                            FavoriteButton(file, file.uri in favorites, model::toggleFavorite, Modifier.align(Alignment.TopEnd))
                         }
-                        if (files.isEmpty() && !state.busy) Text("No matching media in this folder.")
                     }
                 }
-                items(files, key = { it.uri }) { file -> Tile(file, { nearby(file) }) { open(file.uri) } }
             }
         }
     }

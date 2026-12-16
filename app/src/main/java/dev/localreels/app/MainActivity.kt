@@ -83,16 +83,34 @@ class MainActivity : ComponentActivity() {
             val order = remember(session, folder) {
                 FeedOrder(folder?.let { getSharedPreferences("feed", MODE_PRIVATE).getString(it, null) })
             }
-            val feedKey = remember(order) { java.util.UUID.randomUUID().toString() }
+            val favorites by library.favorites.collectAsStateWithLifecycle(initialValue = emptySet())
+            val preferences = remember { getSharedPreferences("library-order", MODE_PRIVATE) }
+            var filter by remember(folder, benchmark) {
+                val name = if (benchmark || folder == null) null else preferences.getString(folder, null)
+                mutableStateOf(LibraryFilter(Order.entries.firstOrNull { it.name == name } ?: Order.SHUFFLE))
+            }
+            var target by remember(order) { mutableStateOf<String?>(null) }
+            val changeFilter: (LibraryFilter) -> Unit = { next ->
+                if (filter.order != next.order && folder != null) {
+                    preferences.edit().putString(folder, next.order.name).apply()
+                }
+                if (next != filter) target = null
+                filter = next
+            }
+            val ordered = remember(order, filter.order, state.items) {
+                if (benchmark) state.items else filter.order.arrange(state.items, order)
+            }
+            val files = remember(ordered, filter, if (filter.favoritesOnly) favorites else null) {
+                filter.apply(ordered, favorites)
+            }
+            val feedKey = remember(order, filter) { java.util.UUID.randomUUID().toString() }
             DisposableEffect(feedKey) {
                 onDispose { screens.removeState(feedKey) }
             }
-            val shuffled = remember(order, state.items) {
-                if (benchmark) state.items else order.update(state.items)
-            }
-            var target by remember(order) { mutableStateOf<String?>(null) }
             val openSaved: (String) -> Unit = { uri ->
                 if (state.items.any { it.uri == uri }) {
+                    // A direct download link can point outside the current local selection.
+                    if (files.none { it.uri == uri }) changeFilter(filter.clear())
                     screens.removeState(feedKey)
                     target = uri
                     browse = false
@@ -106,14 +124,17 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(transferRequest) { if (transferRequest > 0) sharing = true }
             var seed by rememberSaveable { mutableStateOf<String?>(null) }
             val nearby: (dev.localreels.media.MediaItem?) -> Unit = { seed = it?.uri; sharing = true }
-            val showFeed = !sharing && !settings && state.items.isNotEmpty() && !manage && !browse
+            val showFeed = !sharing && !settings && files.isNotEmpty() && !manage && !browse
+            LaunchedEffect(folder, files.isEmpty(), state.busy, filter.restricted) {
+                if (filter.restricted && files.isEmpty() && !state.busy) manage = true
+            }
             SideEffect { feedVisible = showFeed }
             var lastError by rememberSaveable { mutableStateOf<String?>(null) }
             LaunchedEffect(state.error) {
                 if (state.error != null && state.error != lastError) manage = true
                 lastError = state.error
             }
-            BackHandler(manage && !settings && state.items.isNotEmpty()) { manage = false }
+            BackHandler(manage && !settings && files.isNotEmpty()) { manage = false }
             DisposableEffect(showFeed) {
                 val bars = WindowCompat.getInsetsController(window, window.decorView)
                 if (showFeed) {
@@ -145,8 +166,9 @@ class MainActivity : ComponentActivity() {
                 if (showFeed) {
                     key(session, folder) {
                         screens.SaveableStateProvider(feedKey) {
-                            Feed(shuffled, requireNotNull(folder), true, { manage = true }, { touchStart },
-                                openBrowse = { browse = true }, initialUri = target, share = nearby, onVisible = ::visible)
+                            Feed(files, requireNotNull(folder), true, { manage = true }, { touchStart },
+                                openBrowse = { browse = true }, initialUri = target, share = nearby,
+                                favorites = favorites, favorite = library::toggleFavorite, onVisible = ::visible)
                         }
                     }
                     return@NekoTheme
@@ -155,7 +177,7 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black))
                     return@NekoTheme
                 }
-                LibraryScreen(state, library, saving,
+                LibraryScreen(state, library, saving, files, filter, favorites, changeFilter,
                     choose = { picker.launch(state.folder?.let { Uri.parse(it.uri) }) },
                     scan = { state.folder?.let { library.scan(Uri.parse(it.uri)) } },
                     browse = { browse = true }, settings = { settings = true },

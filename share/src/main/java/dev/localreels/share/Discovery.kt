@@ -30,9 +30,22 @@ internal class Discovery(private val context: Context, private val id: String, p
                          private val lost: () -> Unit) : AutoCloseable {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
     private val nsd = context.getSystemService(NsdManager::class.java)
-    val network = requireNotNull(cm.activeNetwork)
-    val ip = requireNotNull(cm.getLinkProperties(network)?.linkAddresses?.map { it.address }
-        ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress })
+    // Cellular can be the default route while Wi-Fi still reaches local peers.
+    private val request = NetworkRequest.Builder()
+        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        .build()
+    private val link = (listOfNotNull(cm.activeNetwork) + cm.allNetworks).distinct().firstNotNullOf { candidate ->
+        val caps = cm.getNetworkCapabilities(candidate) ?: return@firstNotNullOf null
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) ||
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)) return@firstNotNullOf null
+        cm.getLinkProperties(candidate)?.linkAddresses?.firstOrNull {
+            it.address is Inet4Address && it.address.isSiteLocalAddress
+        }?.let { candidate to it.address }
+    }
+    val network = link.first
+    val ip = link.second
     private val main = Handler(Looper.getMainLooper())
     private var closed = false
     private var resolving = false
@@ -43,7 +56,6 @@ internal class Discovery(private val context: Context, private val id: String, p
 
     private val watch = object : ConnectivityManager.NetworkCallback() {
         override fun onLost(n: Network) { if (network == n) post(lost) }
-        override fun onAvailable(n: Network) { if (network != n) post(lost) }
         override fun onLinkPropertiesChanged(n: Network, props: LinkProperties) {
             if (network == n && props.linkAddresses.none { it.address == ip }) post(lost)
         }
@@ -108,7 +120,9 @@ internal class Discovery(private val context: Context, private val id: String, p
 
     fun start(port: Int) {
         require(cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
-        cm.registerDefaultNetworkCallback(watch)
+        cm.registerNetworkCallback(request, watch)
+        // Cover disconnection between choosing the address and registering the callback.
+        require(cm.getLinkProperties(network)?.linkAddresses?.any { it.address == ip } == true)
         val service = NsdServiceInfo().apply {
             serviceType = SERVICE
             serviceName = "Neko-$id"

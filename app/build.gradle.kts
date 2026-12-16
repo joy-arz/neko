@@ -16,8 +16,8 @@ android {
         applicationId = "dev.localreels.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 107
-        versionName = "0.1.7"
+        versionCode = 108
+        versionName = "0.1.8"
     }
     splits {
         abi {

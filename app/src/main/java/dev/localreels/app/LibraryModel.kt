@@ -14,6 +14,7 @@ import dev.localreels.media.*
 import dev.localreels.source.CatalogCache
 import dev.localreels.source.Site
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -84,6 +85,17 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
     private val resolver = app.contentResolver
     private val mutable = MutableStateFlow(LibraryState())
     val state = mutable.asStateFlow()
+    val favorites = library.favorites().map { it.toSet() }
+
+    fun toggleFavorite(uri: String) {
+        viewModelScope.launch {
+            try {
+                library.toggleFavorite(uri)
+            } catch (failure: android.database.SQLException) {
+                mutable.value = mutable.value.copy(error = "Couldn’t update favorites. Check available storage and retry.")
+            }
+        }
+    }
 
     private val displayed = CompletableDeferred<Unit>()
 

@@ -11,7 +11,12 @@ enum class NativeOrder(val label: String, val rule: String?, val hub: String?) {
     RANDOM("Random", "pseudo_rand", null),
     FEATURED("Featured", null, "featured");
 
-    fun supports(site: Site) = this == DEFAULT || (if (site == Site.RULE34) rule else hub) != null
+    fun supports(site: Site, searching: Boolean = false) = this == DEFAULT || when (site) {
+        Site.RULE34 -> rule != null
+        Site.PORNHUB -> hub != null
+        Site.KINGBOKEP -> searching && this == NEW
+        Site.KANTOTPLUS -> this == NEW || this == RANDOM
+    }
 }
 
 enum class WindowFilter(val label: String, val key: String?) {
@@ -21,11 +26,13 @@ enum class WindowFilter(val label: String, val key: String?) {
 data class NativeFilter(val order: NativeOrder = NativeOrder.DEFAULT, val window: WindowFilter = WindowFilter.ANY) {
     val active get() = order != NativeOrder.DEFAULT
     internal fun apply(site: Site, url: HttpUrl): HttpUrl {
-        require(site.accepts(url) && order.supports(site))
+        require(site.accepts(url) && order.supports(site, url.encodedPath == "/search/"))
         require(window == WindowFilter.ANY || (site == Site.PORNHUB && active))
         if (!active) return url
         return url.newBuilder().apply {
             when {
+                site == Site.KINGBOKEP -> setQueryParameter("sort", "desc")
+                site == Site.KANTOTPLUS -> setQueryParameter("filter", if (order == NativeOrder.NEW) "latest" else "random")
                 site == Site.RULE34 -> setQueryParameter("sort_by", order.rule)
                 url.encodedPath == "/webmasters/search" -> {
                     setQueryParameter("ordering", order.hub)

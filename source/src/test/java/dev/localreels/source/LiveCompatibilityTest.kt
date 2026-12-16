@@ -11,7 +11,13 @@ class LiveCompatibilityTest {
         val failures = mutableListOf<String>()
         val web = WebSources(encryptedDns = true)
         for (site in Site.entries) {
-            for (query in listOf("", "test")) {
+            // Use terms with more than one page on each source.
+            val term = when (site) {
+                Site.KINGBOKEP -> "ai"
+                Site.KANTOTPLUS -> "na"
+                else -> "test"
+            }
+            for (query in listOf("", term)) {
                 val name = "${site.name} ${if (query.isEmpty()) "home" else "search"}"
                 try {
                     val page = runBlocking { web.load(site, true, query) }

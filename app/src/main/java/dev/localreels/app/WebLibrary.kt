@@ -84,12 +84,12 @@ internal fun LibraryActions(site: Site, item: Listing, compact: Boolean = false)
 }
 
 @Composable
-internal fun FilterDialog(site: Site, current: NativeFilter, close: () -> Unit, apply: (NativeFilter) -> Unit) {
+internal fun FilterDialog(site: Site, searching: Boolean, current: NativeFilter, close: () -> Unit, apply: (NativeFilter) -> Unit) {
     var order by remember { mutableStateOf(current.order) }
     var window by remember { mutableStateOf(current.window) }
     AlertDialog(onDismissRequest = close, title = { Text("${site.label} filters") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            NativeOrder.entries.filter { it.supports(site) }.forEach { value ->
+            NativeOrder.entries.filter { it.supports(site, searching) }.forEach { value ->
                 Surface(onClick = { order = value; if (order == NativeOrder.DEFAULT) window = WindowFilter.ANY }) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(value == order, null)

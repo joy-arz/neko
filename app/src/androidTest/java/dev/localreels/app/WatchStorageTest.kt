@@ -64,8 +64,13 @@ class WatchStorageTest {
             check(state.folder?.name == target)
             val prefix = UUID.randomUUID().toString().take(8)
             for (site in Site.entries) {
-                val hls = site == Site.PORNHUB
-                val base = if (hls) "https://test.phncdn.com/" else site.home
+                val hls = site == Site.PORNHUB || site == Site.KINGBOKEP
+                val base = when (site) {
+                    Site.PORNHUB -> "https://test.phncdn.com/"
+                    Site.KINGBOKEP -> "https://stream.kingbokep.video/"
+                    Site.KANTOTPLUS -> "https://pinaysource.xyz/"
+                    else -> site.home
+                }
                 val url = base + if (hls) "test.m3u8" else "test.mp4"
                 val entry = Listing(site.home + prefix, "${site.name} $prefix", "Test")
                 val media = WebSources().mediaClient(site).newBuilder().addInterceptor { chain ->

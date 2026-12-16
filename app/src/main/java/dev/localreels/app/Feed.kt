@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean, onLibrary: () -> Unit, gestureStart: () -> Long,
                   openBrowse: () -> Unit = {}, initialUri: String? = null, share: ((MediaItem) -> Unit)? = null,
+                  favorites: Set<String> = emptySet(), favorite: ((String) -> Unit)? = null,
                   onVisible: (Int, Boolean, Long, Long) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("feed", Context.MODE_PRIVATE) }
@@ -85,7 +86,7 @@ internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean,
             // Only the platform MP4 path can prime a decoder without a visible surface.
             val preload = started && (ahead == 1 || (ahead == 2 && item.isMp4))
             MediaPage(item, boost, active, foreground && (active || preload), active && moving,
-                allowFallback = ahead <= 1,
+                allowFallback = ahead <= 1, marked = item.uri in favorites, favorite = favorite,
                 showPreview = { foreground && pager.layoutInfo.visiblePagesInfo.any { it.index == page } },
                 onVisible = {
                     started = true
@@ -115,6 +116,8 @@ private fun MediaPage(
     prepare: Boolean,
     moving: Boolean,
     allowFallback: Boolean,
+    marked: Boolean,
+    favorite: ((String) -> Unit)?,
     showPreview: () -> Boolean,
     onVisible: (Long) -> Unit,
     onSkip: (() -> Unit)?,
@@ -307,8 +310,12 @@ private fun MediaPage(
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .64f))))
             .navigationBarsPadding().padding(top = 26.dp)) {
-            Text(item.name, Modifier.padding(horizontal = 16.dp), color = Color.White,
-                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(item.name, Modifier.weight(1f), color = Color.White,
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (favorite != null) FavoriteButton(item, marked, favorite)
+            }
             if (item.video && active && duration > 0.0 && !moving) {
                 fun commit(f: Float) {
                     position = f.coerceIn(0f, 1f) * duration

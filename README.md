@@ -6,15 +6,18 @@ Nekö is an Android 8+ media player for local folders. It indexes photos and vid
 
 ## Controls
 
-- The feed shuffles at launch and when you bring the feed back from the background. Switch between Feed and Browse with the top pill. The grid icon opens the library. Switching screens preserves your place.
+- Shuffle is the default. The feed reshuffles at launch and when you bring the feed back from the background. Switch between Feed and Browse with the top pill. The grid icon opens the library. Switching screens preserves your place.
+- In the library, choose **Shuffle**, **Newest** (last modified, unknown dates last), or **Name A–Z**. Nekö remembers the order for each root folder.
+- Combine **Videos** or **Photos** with **Favorites** and a folder. A subfolder includes its descendants. **Root only** excludes subfolders. The grid and feed share the same selection until you change folders or restart the app.
+- Tap the heart in either view to toggle a local favorite. Pull down at the top of the grid to rescan. Favorites survive rescans as long as the file URI stays the same.
 - Swipe vertically to change items. Tap the center of a video to pause or resume.
 - Double-tap the left or right third to skip five seconds. Hold the right third for temporary fast playback. Choose 2×, 2.5× or 3× in Settings.
 - Drag the bottom line to seek. Pinch photos to zoom. Open Library for the grid and folder controls.
-- In Browse, choose Sources to enable a website. Discover has source-specific sorting and filters. Saved, Liked, Watch Later, history and custom collections stay on the device. Downloads are stored in the selected folder under Saved.
+- In Browse, choose Sources to enable a website. Tap the source name to switch sites, the magnifier to search, or Categories to narrow the grid. KingBokep supports Newest during search. KantotPlus now goes to PinayHunter and supports Newest and Random. Saved, Liked, Watch Later, history and custom collections stay on the device. Downloads are stored in the selected folder under Saved.
 
 ## Nearby sharing
 
-Choose a writable library folder on each phone. Open **Library → Nearby**, enter a display name and turn on **Visible on Wi-Fi**. Keep both phones on the same private Wi-Fi network and open Nearby to pair and review an offer. Android 17 asks for local network access. Visibility starts off and stops when you leave Nearby unless a protected transfer session is still running.
+Choose a writable library folder on each phone. Open **Library → Nearby**, enter a display name and turn on **Visible on Wi-Fi**. Keep both phones on the same private Wi-Fi network and open Nearby to pair and review an offer. Nearby works without internet or a mobile data plan. Stay connected if Android warns that Wi-Fi has no internet. If discovery is blocked, connect by IP. Guest networks that isolate devices prevent transfers. Android 17 asks for local network access. Visibility starts off and stops when you leave Nearby unless a protected transfer session is still running.
 
 1. Tap the feed’s share icon, long-press a library tile, or choose **Select files** in Nearby. Edit the selection to send up to 32 items.
 2. Select **Pair and send** on the receiving device’s card. If discovery is unavailable, enter the private IPv4 address and port shown on the receiving phone in **Connect by IP**.

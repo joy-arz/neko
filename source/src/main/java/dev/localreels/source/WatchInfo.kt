@@ -35,6 +35,7 @@ fun recommendations(site: Site, current: Listing, candidates: List<Listing>): Li
         val url = item.url.toHttpUrl()
         return when (site) {
             Site.RULE34 -> url.pathSegments.getOrNull(1)?.takeIf { url.pathSegments.first() in listOf("video", "videos") && it.toLongOrNull() != null }
+            Site.KINGBOKEP, Site.KANTOTPLUS -> url.encodedPath.takeIf { site.videoPath(url) }
             Site.PORNHUB -> url.queryParameter("viewkey")?.takeIf { url.encodedPath == "/view_video.php" && it.isNotBlank() }
         }
     }

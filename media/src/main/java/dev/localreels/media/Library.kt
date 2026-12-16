@@ -7,6 +7,7 @@ import android.provider.DocumentsContract.Document
 import androidx.room.*
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import java.io.IOException
 
 @Entity
@@ -16,13 +17,27 @@ data class MediaItem(
     val relativePath: String,
     val mime: String,
     val video: Boolean,
+    val modifiedAt: Long? = null,
 )
 
 @Entity
 data class Folder(val uri: String, val name: String, @PrimaryKey val slot: Int = 1)
 
+// A scan replaces the index, so favorites have their own lifetime.
+@Entity
+internal data class Favorite(@PrimaryKey val uri: String)
+
 @Dao
 internal abstract class LibraryDao {
+    @Query("SELECT uri FROM Favorite") abstract fun favorites(): Flow<List<String>>
+    @Query("DELETE FROM Favorite WHERE uri = :uri") abstract suspend fun unmark(uri: String): Int
+    @Insert abstract suspend fun mark(item: Favorite)
+
+    @Transaction
+    open suspend fun toggle(uri: String) {
+        if (unmark(uri) == 0) mark(Favorite(uri))
+    }
+
     @Query("SELECT * FROM Folder LIMIT 1") abstract suspend fun folder(): Folder?
     @Query("SELECT * FROM MediaItem ORDER BY relativePath COLLATE NOCASE, uri")
     abstract suspend fun items(): List<MediaItem>
@@ -38,7 +53,8 @@ internal abstract class LibraryDao {
     }
 }
 
-@Database(entities = [MediaItem::class, Folder::class], version = 1)
+@Database(entities = [MediaItem::class, Folder::class, Favorite::class], version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)])
 internal abstract class LibraryDb : RoomDatabase() {
     abstract fun library(): LibraryDao
 }
@@ -50,6 +66,8 @@ class Library(context: Context) {
 
     suspend fun folder() = dao.folder()
     suspend fun items() = dao.items()
+    fun favorites() = dao.favorites()
+    suspend fun toggleFavorite(uri: String) = dao.toggle(uri)
 
     suspend fun scan(tree: Uri): Folder {
         val root = DocumentsContract.getTreeDocumentId(tree)
@@ -66,10 +84,12 @@ class Library(context: Context) {
             currentCoroutineContext().ensureActive()
             val (parent, prefix) = pending.removeLast()
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
-            val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+            val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+                Document.COLUMN_LAST_MODIFIED)
             val cursor = resolver.query(children, columns, null, null, null)
                 ?: throw IOException("Could not list " + prefix.ifEmpty { name })
             cursor.use {
+                val modified = it.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
                 while (it.moveToNext()) {
                     currentCoroutineContext().ensureActive()
                     val id = it.getString(0)
@@ -82,7 +102,9 @@ class Library(context: Context) {
                     } else {
                         val video = classifyVideo(mime, filename) ?: continue
                         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                        items.add(MediaItem(uri.toString(), filename, path, mime, video))
+                        val timestamp = if (modified >= 0 && !it.isNull(modified))
+                            it.getLong(modified).takeIf { time -> time > 0 } else null
+                        items.add(MediaItem(uri.toString(), filename, path, mime, video, timestamp))
                     }
                 }
                 val extras = it.extras

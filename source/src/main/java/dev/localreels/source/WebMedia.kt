@@ -14,6 +14,8 @@ internal fun Site.mediaAllowed(raw: String): Boolean {
     if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
     return accepts(url) || when (this) {
         Site.RULE34 -> url.host.endsWith(".rule34video.com") || url.host.endsWith(".boomio-cdn.com")
+        Site.KINGBOKEP -> url.host == "assets.kingbokep.video" || url.host == "stream.kingbokep.video"
+        Site.KANTOTPLUS -> url.host == "pinaysource.xyz"
         Site.PORNHUB -> url.host.endsWith(".phncdn.com")
     }
 }
@@ -56,7 +58,7 @@ internal fun findStream(site: Site, address: String, html: String, doc: org.jsou
     }
     candidates += doc.select("video[src], video source[src]").map { it.absUrl("src") }
     candidates += direct.findAll(html).sortedBy { it.value.contains("contentUrl") }.map { it.groupValues[1].replace("\\/", "/") }
-    candidates += doc.select("meta[property=og:video],meta[property=og:video:secure_url]").map { it.absUrl("content") }
+    candidates += doc.select("meta[itemprop=contentUrl],meta[property=og:video],meta[property=og:video:secure_url]").map { it.absUrl("content") }
     return candidates.firstOrNull { raw ->
         val path = raw.toHttpUrlOrNull()?.encodedPath.orEmpty().trimEnd('/')
         site.mediaAllowed(raw) && (path.endsWith(".mp4", true) || path.endsWith(".m3u8", true))

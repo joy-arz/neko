@@ -3,6 +3,7 @@ package dev.localreels.app
 import android.content.Context
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
@@ -16,7 +17,13 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
@@ -125,33 +132,24 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val narrow = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.1f ||
-                        windowWidth() < 380.dp
-                    if (narrow) {
-                        var showSites by remember { mutableStateOf(false) }
-                        Box(Modifier.weight(1f)) {
-                            TextButton(onClick = { showSites = true }) {
-                                Text(selected.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false))
-                                Icon(Icons.Rounded.ArrowDropDown, "Choose source")
-                            }
-                            DropdownMenu(expanded = showSites, onDismissRequest = { showSites = false }) {
-                                Site.entries.forEach { site ->
-                                    DropdownMenuItem(text = { Text(site.label) }, onClick = {
-                                        showSites = false
-                                        chooseSite(site)
-                                    })
-                                }
+                    var showSites by remember { mutableStateOf(false) }
+                    Box(Modifier.weight(1f)) {
+                        TextButton(onClick = { showSites = true }) {
+                            Text(selected.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false))
+                            Icon(Icons.Rounded.ArrowDropDown, "Choose source")
+                        }
+                        DropdownMenu(expanded = showSites, onDismissRequest = { showSites = false }) {
+                            Site.entries.forEach { site ->
+                                DropdownMenuItem(text = { Text(site.label) }, onClick = {
+                                    showSites = false
+                                    chooseSite(site)
+                                })
                             }
                         }
-                    } else {
-                        Site.entries.forEach { site ->
-                            Choice(site.label, selected == site) { chooseSite(site) }
-                        }
-                        Spacer(Modifier.weight(1f))
                     }
                     if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.55f || windowWidth() < 340.dp) {
-                        if (collection == null) Tool(Icons.Rounded.List, "Library") { collection = SAVED }
+                        if (collection == null) Tool(Icons.AutoMirrored.Rounded.List, "Library") { collection = SAVED }
                         else Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Discover") { collection = null }
                     } else TextButton(onClick = { collection = if (collection == null) SAVED else null }) {
                         Text(if (collection == null) "Library" else "Discover")
@@ -212,6 +210,10 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
 
 
     fun restart(filter: Category?, term: String) {
+        if (!order.supports(site, term.isNotEmpty())) {
+            order = NativeOrder.DEFAULT
+            period = WindowFilter.ANY
+        }
         categoryUrl = filter?.url
         categoryName = filter?.title.orEmpty()
         query = term
@@ -220,7 +222,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
         version++
     }
 
-    if (sorting) FilterDialog(site, filter, { sorting = false }) {
+    if (sorting) FilterDialog(site, query.isNotBlank(), filter, { sorting = false }) {
         sorting = false
         order = it.order
         period = it.window
@@ -240,7 +242,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
         restart(it, "")
     }
     key(version) {
-        val listState = rememberLazyListState()
+        val listState = rememberLazyGridState()
         var pages by remember { mutableStateOf(imported?.let { CatalogPages().append(it) } ?: CatalogPages()) }
         var error by remember { mutableStateOf<String?>(null) }
         var loading by remember { mutableStateOf(imported == null) }
@@ -301,18 +303,36 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(draft, { draft = it.take(160) }, Modifier.weight(1f),
-                    label = { Text("Search ${site.label}", maxLines = 1, overflow = TextOverflow.Ellipsis) }, singleLine = true,
-                    leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(20.dp))
-                TextButton(onClick = {
-                    val term = draft.trim()
-                    if (term == query && imported == null) refresh()
-                    else restart(if (term.isEmpty()) category else null, term)
-                }) { Text(if (draft.trim() == query && imported == null) "Refresh" else "Search") }
+            var searching by rememberSaveable { mutableStateOf(false) }
+            val focus = LocalFocusManager.current
+            fun submit() {
+                val term = draft.trim()
+                focus.clearFocus()
+                searching = false
+                if (term == query && imported == null) refresh()
+                else restart(if (term.isEmpty()) category else null, term)
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
+            if (searching) {
+                val field = remember { FocusRequester() }
+                LaunchedEffect(field) { field.requestFocus() }
+                BackHandler { searching = false; draft = query }
+                OutlinedTextField(draft, { draft = it.take(160) }, Modifier.fillMaxWidth().focusRequester(field),
+                    placeholder = { Text("Search ${site.label}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    singleLine = true, shape = RoundedCornerShape(16.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    leadingIcon = { Tool(Icons.Rounded.Close, "Cancel search") { searching = false; draft = query } },
+                    trailingIcon = { Tool(Icons.Rounded.Search, "Submit search") { submit() } })
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!searching) item {
+                    if (query.isEmpty()) Tool(Icons.Rounded.Search, "Search") { searching = true }
+                    else TextButton(onClick = { searching = true }, modifier = Modifier.widthIn(max = 160.dp)) {
+                        Icon(Icons.Rounded.Search, null)
+                        Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (NativeOrder.entries.any { it != NativeOrder.DEFAULT && it.supports(site, query.isNotBlank()) }) item {
                     Choice(if (filter.active) order.label + if (period.key != null) " · ${period.label}" else "" else "Filters",
                         filter.active && imported == null) { sorting = true }
                 }
@@ -321,10 +341,10 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
                     period = WindowFilter.ANY
                     restart(null, "")
                 } }
-                item { Choice("Categories", category != null) { directory = true } }
+                item { Choice(category?.title ?: "Categories", category != null) { directory = true } }
                 item { TextButton(onClick = { browser = true }) { Text("Site view") } }
-                items((listOfNotNull(category) + choices).distinctBy { it.url }.take(12), key = { it.url }) { option ->
-                    Choice(option.title, category == option && imported == null) { restart(option, "") }
+                items(choices.filter { it != category }.take(12), key = { it.url }) { option ->
+                    Choice(option.title, false) { restart(option, "") }
                 }
             }
             if (imported != null || pages.cached) Text(if (imported != null) "Imported links" else "Cached results",
@@ -336,7 +356,11 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
             }
             if (!loading && error == null && pages.items.isEmpty()) Text("No results")
             val results: @Composable () -> Unit = {
-                LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+                LazyVerticalGrid(GridCells.Adaptive(if (largeText) 220.dp else 148.dp),
+                    Modifier.fillMaxSize(), state = listState,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(pages.items, key = { it.url }) { item ->
                         VideoCard(site, item, images, item.url in queued) { selectVideo(item) }
                     }
@@ -405,9 +429,9 @@ internal fun VideoCard(site: Site, item: Listing, images: ImageLoader, queued: B
         .ifBlank { item.details.takeUnless { it == item.duration }.orEmpty() }
     val text: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(item.title, style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
+            Text(item.title, style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(details.ifBlank { site.label }, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+            if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -418,13 +442,8 @@ internal fun VideoCard(site: Site, item: Listing, images: ImageLoader, queued: B
         LibraryActions(site, item, true)
     } else Column(body) {
         Thumbnail(item, images, queued, Modifier.fillMaxWidth())
-        Row(Modifier.padding(top = 10.dp, bottom = 6.dp)) {
-            Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-                contentAlignment = Alignment.Center) {
-                Text((item.author.ifBlank { site.label }).take(1).uppercase(),
-                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-            }
-            text(Modifier.weight(1f).padding(start = 10.dp))
+        Row(Modifier.padding(top = 4.dp)) {
+            text(Modifier.weight(1f).padding(top = 3.dp))
             LibraryActions(site, item, true)
         }
     }

@@ -11,6 +11,7 @@ data class Category(val title: String, val url: String) {
         if (!site.accepts(target) || target.fragment != null || title.isBlank() || title.length > 100) return false
         return when (site) {
             Site.RULE34 -> target.encodedPath.matches(Regex("/categories/[^/]+/?")) && target.query == null
+            Site.KINGBOKEP, Site.KANTOTPLUS -> target.encodedPath.matches(Regex("/category/[^/]+/?")) && target.query == null
             Site.PORNHUB -> when (target.encodedPath) {
                 "/webmasters/search" -> !target.queryParameter("category").isNullOrBlank()
                 "/video", "/video/" -> target.queryParameter("c")?.toIntOrNull() != null

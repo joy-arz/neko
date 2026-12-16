@@ -19,12 +19,15 @@ import kotlin.coroutines.resumeWithException
 
 enum class Site(val label: String, val home: String) {
     RULE34("Rule34Video", "https://rule34video.com/"),
-    PORNHUB("Pornhub", "https://www.pornhub.com/");
+    PORNHUB("Pornhub", "https://www.pornhub.com/"),
+    KINGBOKEP("KingBokep", "https://kingbokep.tv/"),
+    KANTOTPLUS("KantotPlus · PinayHunter", "https://pinayhunter.org/");
 
     fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
 
     fun browserUrl(query: String): String = when {
         query.isBlank() -> home
+        this == KINGBOKEP || this == KANTOTPLUS -> AdditionalSources(this).first(query).toString()
         this == RULE34 -> Rule34.first(query).toString()
         else -> home.toHttpUrl().newBuilder().addPathSegments("video/search")
             .addQueryParameter("search", query).build().toString()
@@ -64,11 +67,13 @@ private val video = Regex("/videos?/\\d+(?:/.*)?")
 fun parseListing(site: Site, address: String, body: String): Page {
     if (!site.allows(address)) throw UnsupportedPage()
     val url = address.toHttpUrl()
+    if (site == Site.KINGBOKEP || site == Site.KANTOTPLUS) return AdditionalSources(site).parse(url, body)
     val doc = Jsoup.parse(body, url.toString())
     val entries = doc.select("a[href]").mapNotNull { link ->
         val target = link.absUrl("href").toHttpUrlOrNull() ?: return@mapNotNull null
         val watch = when (site) {
             Site.RULE34 -> video.matches(target.encodedPath)
+            Site.KINGBOKEP, Site.KANTOTPLUS -> site.videoPath(target)
             Site.PORNHUB -> target.encodedPath == "/view_video.php" && !target.queryParameter("viewkey").isNullOrBlank()
         }
         if (!site.accepts(target) || !watch) return@mapNotNull null
@@ -151,6 +156,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         when (site) {
             Site.RULE34 -> lastHome = null
             Site.PORNHUB -> hubHome = null
+            Site.KINGBOKEP, Site.KANTOTPLUS -> Unit
         }
     }
 
@@ -220,9 +226,13 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             val previous = cache.read(key)
             if (previous?.fresh == true) return@withContext previous.page.categories
             try {
-                val url = site.home + if (site == Site.RULE34) "categories/" else "webmasters/categories"
+                val url = site.home + when (site) {
+                    Site.PORNHUB -> "webmasters/categories"
+                    Site.KANTOTPLUS -> ""
+                    else -> "categories/"
+                }
                 val body = fetch(url.toHttpUrl())
-                val values = if (site == Site.RULE34) categoryLinks(site, Jsoup.parse(body, url))
+                val values = if (site != Site.PORNHUB) categoryLinks(site, Jsoup.parse(body, url))
                     else hubDirectory(body)
                 if (values.isEmpty()) throw UnsupportedPage()
                 kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -238,12 +248,13 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         val adapter = when (site) {
             Site.RULE34 -> Rule34
             Site.PORNHUB -> Pornhub
+            Site.KINGBOKEP, Site.KANTOTPLUS -> AdditionalSources(site)
         }
         val base = (next ?: category?.url)?.toHttpUrlOrNull() ?: adapter.first(query)
         val url = filter.apply(site, if (site == Site.RULE34) canonicalPage(site, base) else base)
         require(site.accepts(url))
         if (!filter.active && site == Site.RULE34 && next == null && category == null && query.isBlank()) return ruleHome(url)
-        if (site == Site.RULE34) {
+        if (site != Site.PORNHUB) {
             val canonical = canonicalPage(site, url)
             return adapter.parse(canonical, fetch(canonical))
         }

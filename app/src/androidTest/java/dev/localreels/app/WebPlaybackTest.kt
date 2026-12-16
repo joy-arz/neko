@@ -22,6 +22,8 @@ class WebPlaybackTest {
 
     @Test fun ruleVideo() = live(Site.RULE34)
     @Test fun hubVideo() = live(Site.PORNHUB)
+    @Test fun kingVideo() = live(Site.KINGBOKEP)
+    @Test fun kantotVideo() = live(Site.KANTOTPLUS)
 
     private fun live(site: Site) {
         assumeTrue(InstrumentationRegistry.getArguments().getString("live") == "true")

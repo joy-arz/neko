@@ -19,18 +19,26 @@ private const val LINKS = """
 (() => {
   const box = document.createElement('div');
   for (const a of Array.from(document.links).slice(0, 3000)) {
-    if (!/^(\/videos?\/\d+|\/view_video\.php)/.test(a.pathname)) continue;
+    const card = a.closest('.video-card,article.loop-video');
+    if (a.closest('.notfound-videos')) continue;
+    if (!card && !/^(\/videos?\/\d+|\/view_video\.php)/.test(a.pathname)) continue;
     const link = document.createElement('a');
     link.href = a.href.slice(0, 2048);
     link.textContent = (a.title || a.querySelector('img')?.alt || a.innerText || '').trim().slice(0, 300);
     if (link.textContent) {
+      link.title = link.textContent;
       const image = a.querySelector('img');
       if (image && image.currentSrc.startsWith('https://')) {
         const img = document.createElement('img');
         img.setAttribute('data-src', image.currentSrc.slice(0, 2048));
         link.appendChild(img);
       }
-      box.appendChild(link);
+      if (card) {
+        const wrapper = document.createElement('article');
+        wrapper.className = card.matches('.video-card') ? 'video-card' : 'loop-video';
+        wrapper.appendChild(link);
+        box.appendChild(wrapper);
+      } else box.appendChild(link);
     }
     if (box.children.length >= 250) break;
   }
@@ -89,9 +97,8 @@ internal fun SiteView(site: Site, start: String, close: () -> Unit, imported: (P
                     request.isForMainFrame && !site.allows(request.url.toString())
 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                    val other = Site.entries.first { it != site }
                     val raw = request.url.toString()
-                    if (other.allows(raw) || (request.isForMainFrame && !site.allows(raw))) {
+                    if (Site.entries.any { it != site && it.allows(raw) } || (request.isForMainFrame && !site.allows(raw))) {
                         return WebResourceResponse("text/plain", "utf-8", null)
                     }
                     return null
