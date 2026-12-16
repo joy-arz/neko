@@ -310,7 +310,7 @@ private fun Results(site: Site, doh: Boolean, model: LibraryModel, openSaved: (S
     val siteViewLabel = if (site.usesExternalBrowser) "Open in browser" else "Site view"
     fun openSite() {
         if (site.usesExternalBrowser) {
-            browserFailed = !openBrowser(context, site, site.browserUrl(query))
+            browserFailed = !openBrowser(context, site, site.browserUrl(query, category, filter))
         } else browser = true
     }
     if (directory) CategoryDialog(site, web, app.catalog, choices, { directory = false }) {

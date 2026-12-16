@@ -10,6 +10,7 @@ class LiveCompatibilityTest {
         assumeTrue(System.getenv("LOCAL_REELS_LIVE") == "1")
         val failures = mutableListOf<String>()
         val web = WebSources(encryptedDns = true)
+        // These sources have a separate fixture matrix; their public search may return one page.
         for (site in Site.entries.filterNot { it.usesExternalBrowser }) {
             // Use terms with more than one page on each source.
             val term = when (site) {

@@ -39,7 +39,7 @@ fun recommendations(site: Site, current: Listing, candidates: List<Listing>): Li
             Site.RULE34 -> url.pathSegments.getOrNull(1)?.takeIf { url.pathSegments.first() in listOf("video", "videos") && it.toLongOrNull() != null }
             Site.KINGBOKEP, Site.KANTOTPLUS -> url.encodedPath.takeIf { site.videoPath(url) }
             Site.PORNHUB -> url.queryParameter("viewkey")?.takeIf { url.encodedPath == "/view_video.php" && it.isNotBlank() }
-            else -> null
+            else -> url.encodedPath.trimEnd('/').takeIf { site.publicVideoPath(url) }
         }
     }
     val seen = mutableSetOf(id(current), null)

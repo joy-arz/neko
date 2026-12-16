@@ -27,15 +27,23 @@ enum class Site(val label: String, val home: String, val browserOnly: Boolean = 
     BOKEPMUN("Bokepmun", "https://bokepmun.in/", browserOnly = true),
     FAPCAT("FapCat", "https://fapcat.com/", browserOnly = true),
     MISSAV("MissAV", "https://missav.ws/", browserOnly = true),
-    PINAYUM("Pinayum", "https://pinayum.cx/", browserOnly = true);
+    PINAYUM("Pinayum", "https://pinayum.cx/", browserOnly = true),
+    BOKEPSMP("BokepSMP", "https://bokepsmp.net/"),
+    NUSAREBORN("Nusareborn", "https://nusareborn.in/"),
+    SEBOKEP("Sebokep", "https://www.sebokep.com/"),
+    PEMERSATU("Pemersatu", "https://video.pemersatu.org/"),
+    DUAVN("Duavn", "https://duavn.cyou/"),
+    NGENTUB("Ngentub", "https://ngentub.cc/");
 
     fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
 
     val hasCategories: Boolean get() = this != EROME && !browserOnly
-    val usesExternalBrowser: Boolean get() = browserOnly
+    val usesExternalBrowser: Boolean get() = browserOnly || this in publicCatalogs
 
-    fun browserUrl(query: String): String = when {
+    fun browserUrl(query: String, category: Category? = null, filter: NativeFilter = NativeFilter()): String = when {
         browserOnly -> home
+        this in publicCatalogs -> filter.apply(this, category?.takeIf { it.validFor(this) }?.url?.toHttpUrl()
+            ?: PublicCatalog(this).first(query)).toString()
         this == EROME -> Erome.first(query).toString()
         this == REDGIFS -> RedGifs.search(query).toString()
         query.isBlank() -> home
@@ -47,7 +55,8 @@ enum class Site(val label: String, val home: String, val browserOnly: Boolean = 
 
     internal fun accepts(url: HttpUrl): Boolean =
         url.isHttps && url.port == 443 && url.username.isEmpty() && url.password.isEmpty() &&
-            url.host.removePrefix("www.") == home.toHttpUrl().host.removePrefix("www.")
+            (url.host.removePrefix("www.") == home.toHttpUrl().host.removePrefix("www.") ||
+                this == DUAVN && url.host.removePrefix("www.") == "duavn.net")
 }
 
 data class Listing(val url: String, val title: String, val details: String, val thumbnail: String? = null,
@@ -80,6 +89,7 @@ fun parseListing(site: Site, address: String, body: String): Page {
     if (!site.allows(address)) throw UnsupportedPage()
     val url = address.toHttpUrl()
     if (site.browserOnly) throw UnsupportedPage()
+    if (site in publicCatalogs) return PublicCatalog(site).parse(url, body)
     if (site == Site.EROME) return Erome.parse(url, body)
     if (site == Site.KINGBOKEP || site == Site.KANTOTPLUS) return AdditionalSources(site).parse(url, body)
     val doc = Jsoup.parse(body, url.toString())
@@ -256,6 +266,9 @@ class WebSources internal constructor(private val client: OkHttpClient) {
                     val url = site.home + when (site) {
                         Site.PORNHUB -> "webmasters/categories"
                         Site.KANTOTPLUS -> ""
+                        Site.BOKEPSMP -> "categories"
+                        Site.NUSAREBORN -> "movies/"
+                        Site.PEMERSATU, Site.DUAVN -> ""
                         else -> "categories/"
                     }
                     val body = fetch(url.toHttpUrl())
@@ -278,7 +291,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
             Site.RULE34 -> Rule34
             Site.PORNHUB -> Pornhub
             Site.KINGBOKEP, Site.KANTOTPLUS -> AdditionalSources(site)
-            else -> throw UnsupportedPage()
+            else -> PublicCatalog(site)
         }
         val base = (next ?: category?.url)?.toHttpUrlOrNull() ?: adapter.first(query)
         val url = filter.apply(site, if (site == Site.RULE34) canonicalPage(site, base) else base)
@@ -286,6 +299,10 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         if (!filter.active && site == Site.RULE34 && next == null && category == null && query.isBlank()) return ruleHome(url)
         if (site != Site.PORNHUB) {
             val canonical = canonicalPage(site, url)
+            if (site in publicCatalogs) {
+                val (address, body) = fetchDocument(canonical)
+                return adapter.parse(address, body)
+            }
             return adapter.parse(canonical, fetch(canonical))
         }
         val home = !filter.active && query.isBlank() && next == null && category == null
@@ -318,23 +335,27 @@ class WebSources internal constructor(private val client: OkHttpClient) {
     private fun IOException.transientConnection() = this is java.net.SocketException ||
         this is java.net.UnknownHostException || this is java.io.InterruptedIOException || this is java.io.EOFException
 
-    private suspend fun fetch(url: HttpUrl): String {
+    private suspend fun fetch(url: HttpUrl): String = fetchDocument(url).second
+
+    private suspend fun fetchDocument(url: HttpUrl): Pair<HttpUrl, String> {
         return try {
-            request(url)
+            requestDocument(url)
         } catch (failure: IOException) {
             if (!failure.transientConnection()) throw failure
             delay(500)
-            request(url)
+            requestDocument(url)
         }
     }
 
     private class ListingRedirect(val target: HttpUrl) : IOException()
 
-    private suspend fun request(url: HttpUrl): String {
+    private suspend fun request(url: HttpUrl): String = requestDocument(url).second
+
+    private suspend fun requestDocument(url: HttpUrl): Pair<HttpUrl, String> {
         var current = url
         repeat(3) {
             try {
-                return requestOnce(current)
+                return current to requestOnce(current)
             } catch (redirect: ListingRedirect) {
                 current = redirect.target
             }
@@ -356,10 +377,13 @@ class WebSources internal constructor(private val client: OkHttpClient) {
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         val result = response.use {
-                            if (it.code == 301 || it.code == 308) {
+                            if (it.code in setOf(301, 302, 308)) {
                                 val target = it.header("Location")?.let(url::resolve)
                                 val site = Site.entries.firstOrNull { source -> source.accepts(url) }
-                                if (target != null && site?.accepts(target) == true && target != url) {
+                                if (target != null && site?.accepts(target) == true && target != url &&
+                                    target.fragment == null && (it.code != 302 || site == Site.BOKEPSMP &&
+                                        url.encodedPath == "/" && !url.queryParameter("s").isNullOrBlank() &&
+                                        bokepsmpSearchPath.matches(target.encodedPath) && target.query == null)) {
                                     throw ListingRedirect(target)
                                 }
                             }

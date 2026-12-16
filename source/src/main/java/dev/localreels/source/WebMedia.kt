@@ -19,9 +19,17 @@ internal fun Site.mediaAllowed(raw: String): Boolean {
         Site.KINGBOKEP -> url.host == "assets.kingbokep.video" || url.host == "stream.kingbokep.video"
         Site.KANTOTPLUS -> url.host == "pinaysource.xyz"
         Site.PORNHUB -> url.host.endsWith(".phncdn.com")
+        Site.SEBOKEP -> url.host == "vid-media-1.drstream.cc" &&
+            stillImage(url.encodedPath)
+        Site.PEMERSATU -> stillImage(url.encodedPath) && (url.host == "img.lulustream.co" ||
+            url.host == "i0.wp.com" && url.pathSegments.firstOrNull() in
+            setOf("imgds.net", "img.lulustream.co", "thumb.tapecontent.net"))
         else -> false
     }
 }
+
+private fun stillImage(path: String) =
+    path.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp", "avif")
 
 internal fun restrictedMediaClient(base: OkHttpClient, site: Site, referer: String = site.home): OkHttpClient =
     base.newBuilder().callTimeout(0, TimeUnit.SECONDS).followRedirects(false)

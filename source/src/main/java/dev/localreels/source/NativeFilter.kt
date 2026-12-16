@@ -18,9 +18,18 @@ enum class NativeOrder(val label: String, val rule: String?, val hub: String?) {
         Site.PORNHUB -> hub != null
         Site.KINGBOKEP -> searching && this == NEW
         Site.KANTOTPLUS -> this == NEW || this == RANDOM
+        Site.SEBOKEP -> seboKey != null
         else -> false
     }
 
+    internal val seboKey: String? get() = when (this) {
+        NEW -> "latest"
+        VIEWS -> "most-viewed"
+        RATING -> "popular"
+        LENGTH -> "longest"
+        RANDOM -> "random"
+        else -> null
+    }
 }
 
 enum class WindowFilter(val label: String, val key: String?) {
@@ -39,6 +48,7 @@ data class NativeFilter(val order: NativeOrder = NativeOrder.DEFAULT, val window
                     else encodedPath("/explore/new")
                 site == Site.KINGBOKEP -> setQueryParameter("sort", "desc")
                 site == Site.KANTOTPLUS -> setQueryParameter("filter", if (order == NativeOrder.NEW) "latest" else "random")
+                site == Site.SEBOKEP -> setQueryParameter("filter", order.seboKey)
                 site == Site.RULE34 -> setQueryParameter("sort_by", order.rule)
                 url.encodedPath == "/webmasters/search" -> {
                     setQueryParameter("ordering", order.hub)
