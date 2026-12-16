@@ -110,11 +110,19 @@ internal fun availableName(resolver: ContentResolver, directory: Uri, stem: Stri
     return name
 }
 
-internal suspend fun publishVideo(resolver: ContentResolver, tree: Uri, title: String, file: File): Uri {
+private val unsafeFileName = Regex("""[\p{Cntrl}/\\:*?"<>|]""")
+
+private fun fileStem(text: String, fallback: String): String =
+    text.replace(unsafeFileName, "_").trim(' ', '.').take(60)
+        .trimEnd { it.isHighSurrogate() || it == '.' || it == ' ' }.ifEmpty { fallback }
+
+internal fun sourceDownloadFolder(site: Site): String = fileStem(site.label, site.name)
+
+internal suspend fun publishVideo(resolver: ContentResolver, tree: Uri, title: String, file: File,
+                                  folder: String = "Saved"): Uri {
     validateVideo(file)
-    val directory = savedDirectory(resolver, tree)
-    val stem = title.replace(Regex("""[\p{Cntrl}/\\:*?"<>|]"""), "_").trim(' ', '.')
-        .take(60).trimEnd { it.isHighSurrogate() }.ifEmpty { "Video" }
+    val directory = savedDirectory(resolver, tree, fileStem(folder, "Saved"))
+    val stem = fileStem(title, "Video")
     val temp = DocumentsContract.createDocument(resolver, directory, "application/octet-stream",
         "localreels-${UUID.randomUUID()}.part") ?: throw IOException("Cannot create temporary file")
     try {

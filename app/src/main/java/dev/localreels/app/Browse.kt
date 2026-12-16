@@ -29,6 +29,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -257,6 +259,33 @@ private fun Results(site: Site, doh: Boolean, blockAds: Boolean, model: LibraryM
     val app = context.applicationContext as LocalReelsApplication
     val later by remember(site) { app.lists.entries(site.name, LATER) }.collectAsStateWithLifecycle(initialValue = emptyList())
     val queued = remember(later) { later.mapTo(hashSetOf()) { it.url } }
+    val library by model.state.collectAsStateWithLifecycle()
+    val saving by model.saving.collectAsStateWithLifecycle()
+    val downloads by remember(site) { app.lists.entries(site.name, DOWNLOADS) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val downloaded = remember(downloads, library.items) {
+        val local = library.items.filter { it.video }.mapTo(hashSetOf()) { it.uri }
+        downloads.filter { it.localUri?.let(local::contains) == true }.mapTo(hashSetOf()) { it.url }
+    }
+    var downloadChoices by remember { mutableStateOf<List<Listing>?>(null) }
+    var pendingFolder by remember { mutableStateOf(emptyList<Listing>()) }
+    val downloadFolder = rememberLauncherForActivityResult(OpenDocumentTree()) { tree ->
+        val batch = pendingFolder
+        pendingFolder = emptyList()
+        if (tree != null && batch.isNotEmpty()) model.scan(tree) { model.saveBatch(site, batch, web) }
+    }
+    downloadChoices?.let { entries ->
+        CatalogDownloadPicker(entries, MAX_WEB_DOWNLOAD_BATCH, sourceDownloadFolder(site),
+            dismiss = { downloadChoices = null }) { batch ->
+            downloadChoices = null
+            val folder = library.folder?.uri
+            if (model.writable(folder)) model.saveBatch(site, batch, web)
+            else {
+                pendingFolder = batch
+                downloadFolder.launch(folder?.let(Uri::parse))
+            }
+        }
+    }
     val images = thumbnails(web, site)
     var sorting by remember { mutableStateOf(false) }
     var order by rememberSaveable { mutableStateOf(NativeOrder.DEFAULT) }
@@ -381,7 +410,14 @@ private fun Results(site: Site, doh: Boolean, blockAds: Boolean, model: LibraryM
                 }
             })
         } else if (watching != null) {
-            Watch(site, watching, web, model, pages.items, images, openSaved) { selectVideo(null) }
+            if (site == Site.REDGIFS) {
+                RedGifsScroll(watching, pages.items, web, model, images, openSaved, more = {
+                    if (!loading && error == null && pages.next != null) {
+                        loading = true
+                        request++
+                    }
+                }) { selectVideo(null) }
+            } else Watch(site, watching, web, model, pages.items, images, openSaved) { selectVideo(null) }
         } else {
             LaunchedEffect(listState, directory) {
                 if (directory) return@LaunchedEffect
@@ -437,6 +473,12 @@ private fun Results(site: Site, doh: Boolean, blockAds: Boolean, model: LibraryM
                 } }
                 if (site.hasCategories) item { Choice(category?.title ?: if (site == Site.REDGIFS) "Trending tags" else "Categories", category != null) { directory = true } }
                 item { TextButton(onClick = { openSite() }) { Text(siteViewLabel) } }
+                if (site != Site.EROME && !site.manualVerification && pages.items.isNotEmpty()) item {
+                    TextButton(enabled = saving?.running != true && !library.busy &&
+                        pages.items.any { it.url !in downloaded }, onClick = {
+                        downloadChoices = pages.items.filterNot { it.url in downloaded }
+                    }) { Text("Select downloads") }
+                }
                 items(choices.filter { it != category }.take(12), key = { it.url }) { option ->
                     Choice(option.title, false) { restart(option, "") }
                 }

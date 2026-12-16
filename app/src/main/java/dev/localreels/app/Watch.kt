@@ -11,6 +11,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
@@ -18,10 +20,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import coil3.ImageLoader
+import coil3.compose.AsyncImage
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,14 +60,15 @@ private class Visit(val entry: Listing, var speed: Float = 1f) {
 
 @Composable
 internal fun Watch(site: Site, entry: Listing, web: WebSources, model: LibraryModel,
-                   catalog: List<Listing>, images: ImageLoader, openSaved: (String) -> Unit, close: () -> Unit) {
+                   catalog: List<Listing>, images: ImageLoader, openSaved: (String) -> Unit,
+                   swipe: Boolean = false, close: () -> Unit) {
     val stack = remember(entry) { mutableStateListOf(Visit(entry)) }
     val current = stack.last()
     val orientation = LocalConfiguration.current.orientation
-    var full by remember(orientation) { mutableStateOf(orientation == Configuration.ORIENTATION_LANDSCAPE) }
+    var full by remember(orientation) { mutableStateOf(swipe || orientation == Configuration.ORIENTATION_LANDSCAPE) }
     fun back() {
         when {
-            full -> full = false
+            full && !swipe -> full = false
             stack.size > 1 -> stack.removeAt(stack.lastIndex)
             else -> close()
         }
@@ -75,9 +84,32 @@ internal fun Watch(site: Site, entry: Listing, web: WebSources, model: LibraryMo
         onDispose { if (full) controller.show(bars) }
     }
     key(current) {
-        WatchPage(site, current, web, model, catalog, images, openSaved, full, { full = !full },
+        WatchPage(site, current, web, model, catalog, images, openSaved, full, swipe, { full = !full },
             if (stack.size > 1) "Previous video" else "Back to results", { back() }) {
             stack.add(Visit(it, current.speed))
+        }
+    }
+}
+
+@Composable
+internal fun RedGifsScroll(entry: Listing, catalog: List<Listing>, web: WebSources, model: LibraryModel,
+                           images: ImageLoader, openSaved: (String) -> Unit, more: () -> Unit, close: () -> Unit) {
+    val items = remember(entry, catalog) {
+        if (catalog.any { it.url == entry.url }) catalog.distinctBy { it.url }
+        else (listOf(entry) + catalog).distinctBy { it.url }
+    }
+    val pager = rememberPagerState(initialPage = items.indexOfFirst { it.url == entry.url }.coerceAtLeast(0)) { items.size }
+    LaunchedEffect(pager.settledPage, items.size) {
+        if (pager.settledPage >= items.lastIndex - 1) more()
+    }
+    VerticalPager(state = pager, modifier = Modifier.fillMaxSize().background(Color.Black),
+        key = { items[it].url }) { index ->
+        val clip = items[index]
+        if (index == pager.settledPage) {
+            Watch(Site.REDGIFS, clip, web, model, items, images, openSaved, swipe = true, close = close)
+        } else {
+            AsyncImage(model = clip.thumbnail, imageLoader = images, contentDescription = null,
+                contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
     }
 }
@@ -86,7 +118,7 @@ internal fun Watch(site: Site, entry: Listing, web: WebSources, model: LibraryMo
 @Composable
 private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryModel,
                       catalog: List<Listing>, images: ImageLoader, openSaved: (String) -> Unit,
-                      full: Boolean, toggle: () -> Unit, backLabel: String, back: () -> Unit,
+                      full: Boolean, swipe: Boolean, toggle: () -> Unit, backLabel: String, back: () -> Unit,
                       next: (Listing) -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as LocalReelsApplication
@@ -95,6 +127,15 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
     val queued = remember(later) { later.mapTo(hashSetOf()) { it.url } }
     val library by model.state.collectAsStateWithLifecycle()
     val saving by model.saving.collectAsStateWithLifecycle()
+    val downloads by remember(site) { app.lists.entries(site.name, DOWNLOADS) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val saved = remember(downloads, library.items) {
+        val indexed = library.items.filter { it.video }.mapTo(hashSetOf()) { it.uri }
+        downloads.mapNotNull { row -> row.localUri?.takeIf(indexed::contains)?.let { row.url to it } }.toMap()
+    }
+    val folder = library.folder
+    val writable = model.writable(folder?.uri)
+    val canDownload = saving?.running != true && !library.busy
     var attempt by remember { mutableIntStateOf(0) }
     var info by remember(attempt) { mutableStateOf<WatchInfo?>(null) }
     var failure by remember(attempt) { mutableStateOf<String?>(null) }
@@ -102,6 +143,30 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
     val url = info?.stream
     val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { tree ->
         if (tree != null && url != null) model.scan(tree) { model.save(site, entry, url, media) }
+    }
+    var chooseAlbum by remember { mutableStateOf(false) }
+    var pendingBatch by remember { mutableStateOf<List<Listing>?>(null) }
+    val batchPicker = rememberLauncherForActivityResult(OpenDocumentTree()) { tree ->
+        val selected = pendingBatch
+        pendingBatch = null
+        if (tree != null && selected != null) model.scan(tree) { model.saveBatch(site, selected, web) }
+    }
+    // Only use the EroMe album parser's clip list, never the recommendation fallback.
+    val album = remember(site, info) {
+        val page = info
+        if (site == Site.EROME && page != null) (listOf(page.entry) + page.related).distinctBy { it.url }
+        else emptyList()
+    }
+    if (chooseAlbum && album.isNotEmpty() && !full) {
+        AlbumDownloadDialog(album, saved.keys, images, folder?.name?.takeIf { writable },
+            canDownload, dismiss = { chooseAlbum = false }) { selected ->
+            chooseAlbum = false
+            if (writable) model.saveBatch(site, selected, web)
+            else {
+                pendingBatch = selected
+                batchPicker.launch(folder?.uri?.let(Uri::parse))
+            }
+        }
     }
     LaunchedEffect(visit, attempt) {
         try {
@@ -208,7 +273,8 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                             player.pause()
                         }
                     }
-                    AndroidView(factory = { PlayerView(it).apply {
+                    AndroidView(factory = { viewContext ->
+                        (android.view.LayoutInflater.from(viewContext).inflate(R.layout.browse_player, null) as PlayerView).apply {
                         setKeepContentOnPlayerReset(true)
                         controllerShowTimeoutMs = 2600
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
@@ -217,7 +283,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                         this.player = player
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     } }, modifier = Modifier.fillMaxSize(), onRelease = { it.player = null })
-                    if (controls || menu) Column(Modifier.align(Alignment.TopStart).safeDrawingPadding()) {
+                    if (controls || menu) Column(Modifier.align(if (swipe && full) Alignment.TopCenter else Alignment.TopStart).safeDrawingPadding()) {
                         TextButton(onClick = { menu = !menu }, colors = overlayColors()) {
                             Text(if (menu) "Close speeds" else "${speed}×")
                         }
@@ -233,8 +299,12 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                         }
                     }
                 }
+                if (swipe && full && (controls || url == null || failure != null)) {
+                    TextButton(onClick = back, modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding(),
+                        colors = overlayColors()) { Text("Back") }
+                }
                 if (controls && !menu) TextButton(onClick = toggle, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding(),
-                    colors = overlayColors()) { Text(if (full) "Exit fullscreen" else "Fullscreen") }
+                    colors = overlayColors()) { Text(if (full && swipe) "Details" else if (full) "Exit fullscreen" else "Fullscreen") }
             }
             if (!full) LazyColumn(state = visit.scroll, contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -245,23 +315,23 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 item {
-                    val folder = library.folder?.uri
-                    val writable = model.writable(folder)
-                    val downloads by remember(site) { app.lists.entries(site.name, DOWNLOADS) }
-                        .collectAsStateWithLifecycle(initialValue = emptyList())
-                    val saved = downloads.firstOrNull { it.url == entry.url }?.localUri
-                        ?.takeIf { uri -> library.items.any { it.uri == uri } }
+                    val localUri = saved[entry.url]
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LibraryActions(site, entry)
-                        FilledTonalButton(enabled = saved != null || (url != null && saving?.running != true && !library.busy),
+                        FilledTonalButton(enabled = localUri != null || (url != null && canDownload),
                             onClick = {
                                 when {
-                                    saved != null -> openSaved(saved)
+                                    localUri != null -> openSaved(localUri)
                                     writable && url != null -> model.save(site, entry, url, media)
-                                    else -> picker.launch(folder?.let(Uri::parse))
+                                    else -> picker.launch(folder?.uri?.let(Uri::parse))
                                 }
-                            }) { Text(if (saved != null) "Play offline" else "Download") }
+                            }) { Text(if (localUri != null) "Play offline" else "Download") }
                         LaterButton(site, entry, entry.url in queued)
+                    }
+                    if (album.isNotEmpty()) {
+                        OutlinedButton(enabled = canDownload, onClick = { chooseAlbum = true }) {
+                            Text("Select album videos")
+                        }
                     }
                     if (!writable) Text("Choose a writable library folder to download videos.",
                         style = MaterialTheme.typography.bodySmall)
@@ -287,6 +357,79 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
             }
         }
     }
+}
+
+@Composable
+private fun AlbumDownloadDialog(
+    album: List<Listing>, savedUrls: Set<String>, images: ImageLoader, writableFolder: String?,
+    canDownload: Boolean, dismiss: () -> Unit, download: (List<Listing>) -> Unit,
+) {
+    var selected by remember(album) { mutableStateOf(emptySet<String>()) }
+    var reviewing by remember(album) { mutableStateOf(false) }
+    val all = remember(album) { album.mapTo(linkedSetOf()) { it.url } }
+    val valid = selected.size in 1..MAX_WEB_DOWNLOAD_BATCH
+    AlertDialog(
+        onDismissRequest = { if (reviewing) reviewing = false else dismiss() },
+        title = { Text(if (reviewing) "Download selected videos?" else "Select album videos") },
+        text = {
+            if (reviewing) {
+                val count = selected.size
+                val videos = if (count == 1) "1 selected video" else "$count selected videos"
+                val destination = writableFolder?.let { "$it/${sourceDownloadFolder(Site.EROME)}" }
+                val location = if (destination != null) "Save $videos to $destination."
+                    else "Choose a writable library folder to save $videos in ${sourceDownloadFolder(Site.EROME)}."
+                Text("$location Videos already saved in this library will be skipped. " +
+                    "Only download videos you’re authorized to save.")
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${selected.size} of ${album.size} selected", Modifier.weight(1f))
+                        TextButton(onClick = { selected = if (selected == all) emptySet() else all }) {
+                            Text(if (selected == all) "Clear selection" else "Select all")
+                        }
+                    }
+                    if (selected.size > MAX_WEB_DOWNLOAD_BATCH) {
+                        Text("Choose up to $MAX_WEB_DOWNLOAD_BATCH videos per download.",
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    LazyColumn(Modifier.heightIn(max = 270.dp)) {
+                        items(album, key = { it.url }) { clip ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                .toggleable(value = clip.url in selected, role = Role.Checkbox,
+                                    onValueChange = { checked ->
+                                        selected = if (checked) selected + clip.url else selected - clip.url
+                                    }).padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = clip.url in selected, onCheckedChange = null)
+                                if (clip.thumbnail != null) AsyncImage(model = clip.thumbnail, imageLoader = images,
+                                    contentDescription = null, contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(width = 56.dp, height = 36.dp)
+                                        .clip(MaterialTheme.shapes.small))
+                                Column(Modifier.weight(1f)) {
+                                    Text(clip.details.ifBlank { clip.title }, maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis)
+                                    if (clip.url in savedUrls) Text("Already saved",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = valid && canDownload, onClick = {
+                if (reviewing) download(album.filter { it.url in selected }) else reviewing = true
+            }) { Text(if (!reviewing) "Review download" else if (writableFolder == null) "Choose folder" else "Download") }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (reviewing) reviewing = false else dismiss() }) {
+                Text(if (reviewing) "Back" else "Cancel")
+            }
+        },
+    )
 }
 
 @Composable

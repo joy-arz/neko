@@ -43,8 +43,11 @@ internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, 
     BackHandler { close() }
     watching?.let { entry ->
         if (enabled) {
-            Watch(site, entry, web, model, entries.map { Listing(it.url, it.title, it.details, it.thumbnail) },
-                thumbnails(web, site), openSaved) { selectVideo(null) }
+            val catalog = entries.map { Listing(it.url, it.title, it.details, it.thumbnail) }
+            val images = thumbnails(web, site)
+            if (site == Site.REDGIFS) {
+                RedGifsScroll(entry, catalog, web, model, images, openSaved, more = {}) { selectVideo(null) }
+            } else Watch(site, entry, web, model, catalog, images, openSaved) { selectVideo(null) }
             return
         }
     }

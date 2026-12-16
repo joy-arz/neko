@@ -88,7 +88,7 @@ class WatchStorageTest {
                 val status = withTimeout(60000) { model.saving.first { it?.entry == entry && !it.running } }!!
                 check(status.savedUri != null) { status.message }
                 val saved = model.state.value.items.single { it.uri == status.savedUri }
-                check(saved.video && saved.relativePath == "Saved/${entry.title}.mp4")
+                check(saved.video && saved.relativePath == "${sourceDownloadFolder(site)}/${entry.title}.mp4")
                 check(app.library.items().any { it.uri == saved.uri })
                 check(app.lists.entries(site.name, DOWNLOADS).first().single { it.url == entry.url }.localUri == saved.uri)
                 if (!hls) {
