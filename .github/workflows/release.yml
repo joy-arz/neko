@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0"
       - name: Validate tag and run offline fixture suite
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -41,7 +41,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a; do
             apk="dist/Neko-$abi.apk"
             cp "app/build/outputs/apk/release/app-$abi-release.apk" "$apk"
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | grep -i '9faa8d45c9c7d92923d0eb4de98d62824ccae7f470a67b8163c2ea9265f92d9b'
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | grep -i '9faa8d45c9c7d92923d0eb4de98d62824ccae7f470a67b8163c2ea9265f92d9b'
             test "$(stat -c %s "$apk")" -lt 40000000
           done
           cd dist

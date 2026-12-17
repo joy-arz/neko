@@ -1,5 +1,7 @@
 package dev.localreels.app
 
+import androidx.core.net.toUri
+
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,9 +42,9 @@ internal fun DownloadDestination(model: LibraryModel, app: LocalReelsApplication
         val prefs = app.getSharedPreferences("sites", 0)
         try {
             val batch = app.lists.jobs(id).first()
-            val site = batch.firstOrNull()?.let { Site.valueOf(it.source) }
+            val site = Site.entries.find { it.name == batch.firstOrNull()?.source }
             if (tree.isNotEmpty() && site != null && prefs.getBoolean(site.name, false)) {
-                model.scan(Uri.parse(tree)) {
+                model.scan(tree.toUri()) {
                     model.saveBatch(site, batch.map { it.listing() }, if (prefs.getBoolean("doh", false)) encrypted else standard)
                 }
             }
@@ -98,31 +100,31 @@ internal fun Downloads(model: LibraryModel, open: (String) -> Unit, close: () ->
     }
     if (sources.size > 1) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         item { Choice("All sources", active == null) { filter = null } }
-        items(sources) { name -> Choice(Site.valueOf(name).label, active == name) { filter = name } }
+        items(sources) { name -> Choice(Site.entries.find { it.name == name }?.label ?: name, active == name) { filter = name } }
     }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (sources.isEmpty()) item { Text("Download a video to watch it offline.") }
         val rows = pending.filter { active == null || it.source == active }
         if (ready) rows.filter { it.digest == null }.groupBy { it.source }.forEach { (name, group) ->
             if (group.size > 1 && prefs.getBoolean(name, false)) item {
-                val site = Site.valueOf(name)
+                val site = Site.entries.find { it.name == name } ?: return@item
                 TextButton(onClick = { retry(site, group.take(MAX_WEB_DOWNLOAD_BATCH)) }) {
                     Text("Retry ${minOf(group.size, MAX_WEB_DOWNLOAD_BATCH)} · ${site.label}")
                 }
             }
         }
         items(rows) { row ->
-            val site = Site.valueOf(row.source)
-            val enabled = prefs.getBoolean(site.name, false)
+            val site = Site.entries.find { it.name == row.source }
+            val enabled = site != null && prefs.getBoolean(site.name, false)
             Section {
                 Text(row.title, maxLines = 2)
-                Text("${site.label} · ${if (ready && row.phase == "Exporting") "Interrupted" else row.phase}")
+                Text("${site?.label ?: row.source} · ${if (ready && row.phase == "Exporting") "Interrupted" else row.phase}")
                 if (ready) {
-                    if (!enabled) Text("Enable this source to retry.")
+                    if (site == null) Text("Source retired.") else if (!enabled) Text("Enable this source to retry.")
                     if (row.digest != null) Text("Verify the saved file with Rescan before downloading again.")
                     Row {
-                        if (row.digest != null) TextButton(onClick = { model.scan(Uri.parse(tree)) }) { Text("Rescan") }
-                        else TextButton(enabled = enabled, onClick = { retry(site, listOf(row)) }) { Text("Retry") }
+                        if (row.digest != null) TextButton(onClick = { model.scan(tree.toUri()) }) { Text("Rescan") }
+                        else if (site != null) TextButton(enabled = enabled, onClick = { retry(site, listOf(row)) }) { Text("Retry") }
                         TextButton(onClick = { app.editLists { app.lists.forget(tree, row.source, row.url) } }) {
                             Text("Dismiss")
                         }
@@ -136,7 +138,7 @@ internal fun Downloads(model: LibraryModel, open: (String) -> Unit, close: () ->
                 if (file != null) Box(Modifier.width(74.dp)) { Tile(file) { open(file.uri) } }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(row.title, maxLines = 2, style = MaterialTheme.typography.titleMedium)
-                    Text(Site.valueOf(row.source).label, style = MaterialTheme.typography.bodySmall)
+                    Text(Site.entries.find { it.name == row.source }?.label ?: row.source, style = MaterialTheme.typography.bodySmall)
                     if (file != null) TextButton(onClick = { open(file.uri) }) { Text("Play offline") }
                     else Text("Unavailable in this folder")
                     val digest = records[file?.uri]?.digest
@@ -146,7 +148,7 @@ internal fun Downloads(model: LibraryModel, open: (String) -> Unit, close: () ->
                             scope.launch {
                                 val result = try {
                                     val actual = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        app.contentResolver.fileDigest(Uri.parse(file.uri))
+                                        app.contentResolver.fileDigest(file.uri.toUri())
                                     }
                                     if (actual == digest) "File verified" else "File changed since download"
                                 } catch (cancelled: kotlinx.coroutines.CancellationException) {

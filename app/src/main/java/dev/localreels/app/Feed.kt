@@ -1,7 +1,10 @@
 package dev.localreels.app
 
+import androidx.core.content.edit
+
+import androidx.core.net.toUri
+
 import android.content.Context
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -71,7 +74,7 @@ internal fun Feed(items: List<MediaItem>, folder: String, startAtFirst: Boolean,
         delay(1_500)
         started = true
     }
-    LaunchedEffect(folder, items[settled].uri) { prefs.edit().putString(folder, items[settled].uri).apply() }
+    LaunchedEffect(folder, items[settled].uri) { prefs.edit { putString(folder, items[settled].uri) } }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         VerticalPager(
             state = pager,
@@ -182,7 +185,7 @@ private fun MediaPage(
             key(platform) {
                 AndroidView(
                     factory = {
-                        VideoTexture(it, Uri.parse(item.uri), platform, !item.video, position,
+                        VideoTexture(it, item.uri.toUri(), platform, !item.video, position,
                             onPrimed = { time -> primedAt = time },
                             onAspect = { value -> aspect = value }, onFrame = { frame = true },
                             onError = { reason ->
@@ -213,7 +216,7 @@ private fun MediaPage(
         if ((!item.video && !fallback && allowFallback) || previewNeeded) {
             val context = LocalContext.current
             val request = remember(item.uri, item.video) {
-                ImageRequest.Builder(context).data(Uri.parse(item.uri)).apply {
+                ImageRequest.Builder(context).data(item.uri.toUri()).apply {
                     if (item.video) {
                         videoFrameMicros(0L)
                         size(576, 576)

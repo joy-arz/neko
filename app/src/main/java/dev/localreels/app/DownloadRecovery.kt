@@ -1,5 +1,7 @@
 package dev.localreels.app
 
+import androidx.core.net.toUri
+
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -54,12 +56,12 @@ internal suspend fun LocalReelsApplication.recoverDownloads(tree: String, items:
         val indexed = items.associateBy { it.uri }
         for (row in lists.jobs(tree).first()) {
             if (row.phase == "Saved" || row.phase == "Failed" || row.phase == "Interrupted") continue
-            val folder = sourceDownloadFolder(Site.valueOf(row.source))
+            val folder = sourceDownloadFolder(Site.entries.find { it.name == row.source } ?: continue)
             val candidate = indexed[row.uri] ?: indexed[row.temp] ?: row.name?.let { name ->
                 items.singleOrNull { it.video && it.relativePath == "$folder/$name" }
             }
             if (candidate?.video == true && row.digest != null) {
-                if (contentResolver.fileDigest(Uri.parse(candidate.uri)) == row.digest) {
+                if (contentResolver.fileDigest(candidate.uri.toUri()) == row.digest) {
                     completeDownload(row, candidate)
                     continue
                 }

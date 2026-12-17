@@ -34,27 +34,26 @@ internal fun CatalogDownloadPicker(
 ) {
     val choices = remember(entries) { entries.distinctBy { it.url } }
     var selected by remember(choices) { mutableStateOf(emptySet<String>()) }
-    val firstBatch = remember(choices, limit) { choices.take(limit).mapTo(linkedSetOf()) { it.url } }
+    val all = remember(choices) { choices.mapTo(linkedSetOf()) { it.url } }
     AlertDialog(onDismissRequest = dismiss, title = { Text("Select videos to download") },
         text = {
             Column {
                 Text("${selected.size} selected · ${choices.size} loaded")
                 Text("Saves to $destination in your local library folder.")
-                if (choices.size > limit) Text("Up to $limit videos can be downloaded per batch.")
+                if (choices.size > limit) Text("Downloads are queued in batches of $limit.")
                 Row {
-                    TextButton(onClick = { selected = firstBatch }, enabled = selected != firstBatch) {
-                        Text(if (choices.size <= limit) "Select all" else "Select first $limit")
+                    TextButton(onClick = { selected = all }, enabled = selected != all) {
+                        Text("Select all")
                     }
                     TextButton(onClick = { selected = emptySet() }, enabled = selected.isNotEmpty()) { Text("Clear") }
                 }
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
                     items(choices, key = { it.url }) { entry ->
                         val checked = entry.url in selected
-                        val enabled = checked || selected.size < limit
-                        Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Checkbox) {
+                        Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox) {
                             selected = if (checked) selected - entry.url else selected + entry.url
                         }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked, onCheckedChange = null, enabled = enabled, modifier = Modifier.padding(end = 12.dp))
+                            Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
                             Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }

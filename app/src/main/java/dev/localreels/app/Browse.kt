@@ -1,10 +1,13 @@
 package dev.localreels.app
 
+import androidx.core.content.edit
+
+import androidx.core.net.toUri
+
 import androidx.compose.ui.semantics.*
 import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
@@ -34,31 +37,12 @@ internal val encrypted by lazy { WebSources(encryptedDns = true) }
 internal fun openBrowser(context: Context, site: Site, address: String): Boolean {
     if (!site.allows(address)) return false
     return try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE))
+        context.startActivity(Intent(Intent.ACTION_VIEW, address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
         true
     } catch (_: ActivityNotFoundException) {
         false
     } catch (_: SecurityException) {
         false
-    }
-}
-
-@Composable
-private fun BrowserSource(site: Site) {
-    val context = LocalContext.current
-    var failed by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
-        verticalArrangement = Arrangement.Center) {
-        Section {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SourceBadge(site, 34.dp)
-                 Text("${site.label} · Browser only",
-                    style = MaterialTheme.typography.headlineSmall)
-            }
-             Text("Use the site’s search and filters in your browser.", Modifier.padding(vertical = 12.dp))
-            TextButton(onClick = { failed = !openBrowser(context, site, site.home) }) { Text("Open in browser") }
-            if (failed) Text("No browser could open this address.", color = MaterialTheme.colorScheme.error)
-        }
     }
 }
 
@@ -121,30 +105,29 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                             trailingContent = {
                                 Switch(modifier = Modifier.semantics { contentDescription = "Block ads in site views" }, checked = blockAds, onCheckedChange = {
                                     blockAds = it
-                                    prefs.edit().putBoolean("blockAds", it).apply()
+                                    prefs.edit { putBoolean("blockAds", it) }
                                 })
                             })
                         for (site in Site.entries) {
                             ListItem(headlineContent = { Text(site.label) },
                                 leadingContent = { SourceBadge(site, 30.dp, site == selected) },
                                  supportingContent = when {
-                                     site.browserOnly -> ({ Text("Browser only") })
                                      site.manualVerification -> ({ Text("Native catalog with site verification fallback") })
                                      else -> null
                                  },
                                 trailingContent = {
                                     Switch(modifier = Modifier.semantics { contentDescription = site.label }, enabled = !clearing, checked = enabled[site] == true, onCheckedChange = {
                                         if (!it) {
-                                            if (saving?.site == site && saving?.running == true) model.cancelSave()
+                                            model.cancelSite(site)
                                             clear(listOf(site))
                                         }
                                         if (it && enabled[selected] != true) {
                                             selected = site
                                             collection = null
-                                            prefs.edit().putString("selected", site.name).apply()
+                                            prefs.edit { putString("selected", site.name) }
                                         }
                                         enabled[site] = it
-                                        prefs.edit().putBoolean(site.name, it).apply()
+                                        prefs.edit { putBoolean(site.name, it) }
                                     })
                                 })
                         }
@@ -153,7 +136,7 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                             trailingContent = {
                                 Switch(modifier = Modifier.semantics { contentDescription = "DNS over HTTPS" }, checked = doh, onCheckedChange = {
                                     doh = it
-                                    prefs.edit().putBoolean("doh", it).apply()
+                                    prefs.edit { putBoolean("doh", it) }
                                 })
                             })
                         HorizontalDivider()
@@ -166,7 +149,7 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                 val chooseSite: (Site) -> Unit = { site ->
                     selected = site
                     collection = null
-                    prefs.edit().putString("selected", site.name).apply()
+                    prefs.edit { putString("selected", site.name) }
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -229,8 +212,6 @@ internal fun Browse(model: LibraryModel, openSaved: (String) -> Unit, toFeed: ()
                         Button(onClick = { settings = true }) { Text("Manage sources") }
                     }
                 }
-            } else if (selected.browserOnly) {
-                key(selected) { BrowserSource(selected) }
             } else destinations.SaveableStateProvider(selected.name) { CatalogScreen(selected, doh, blockAds, model, openSaved, watching) { watching = it } }
         }
     }

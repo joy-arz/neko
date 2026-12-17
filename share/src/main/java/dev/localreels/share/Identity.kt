@@ -38,6 +38,9 @@ private class DeviceKey(private val alias: String) : X509ExtendedKeyManager() {
 }
 
 // The certificate proves possession. Human comparison authenticates the peer on every connection.
+// A public CA cannot attest to the offline peer. Wire.hello binds both device
+// certificates to the displayed code before the two parties confirm the offer.
+@android.annotation.SuppressLint("CustomX509TrustManager")
 private object SelfSigned : X509TrustManager {
     override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
     override fun checkClientTrusted(chain: Array<out X509Certificate>, auth: String) {

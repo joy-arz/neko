@@ -51,7 +51,10 @@ internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, 
             return
         }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    val selection = remember(site, collection, enabled) { VideoSelection() }
+    val videos = remember(entries) { entries.map { Listing(it.url, it.title, it.details, it.thumbnail) } }
+    if (selection.active) SelectionBar(selection, videos, site, model, web)
+    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("$collection · ${entries.size}", Modifier.weight(1f).padding(top = 10.dp),
             style = MaterialTheme.typography.titleLarge, maxLines = 1)
         TextButton(enabled = entries.isNotEmpty(), onClick = { confirming = true }) { Text("Clear list") }
@@ -78,11 +81,11 @@ internal fun CollectionScreen(site: Site, collection: String, enabled: Boolean, 
             val item = Listing(row.url, row.title, row.details, row.thumbnail)
             Column {
                 if (images != null) {
-                    VideoCard(site, item, images, collection == LATER, compact = true) { selectVideo(item) }
+                    VideoCard(site, item, images, collection == LATER, compact = true, selection = selection) { selectVideo(item) }
                 } else Text(row.title, maxLines = 2)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(date.format(Date(row.added)), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { app.updateList(site, collection, item, remove = true) }) {
+                    if (!selection.active) TextButton(onClick = { app.updateList(site, collection, item, remove = true) }) {
                         Text("Remove")
                     }
                 }

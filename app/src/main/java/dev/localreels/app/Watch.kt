@@ -1,7 +1,8 @@
 package dev.localreels.app
 
+import androidx.core.net.toUri
+
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
@@ -133,7 +134,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
     }
     val folder = library.folder
     val writable = model.writable(folder?.uri)
-    val canDownload = saving?.running != true && !library.busy
+    val canDownload = !library.busy && (writable || saving?.running != true)
     var attempt by remember { mutableIntStateOf(0) }
     var info by remember(attempt) { mutableStateOf<WatchInfo?>(null) }
     var failure by remember(attempt) { mutableStateOf<String?>(null) }
@@ -141,14 +142,14 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
     val url = info?.stream
     val destination = LocalDestination.current
     var chooseAlbum by remember { mutableStateOf(false) }
-    // Only use the EroMe album parser's clip list, never the recommendation fallback.
+    // Recommendations must never appear in the album download picker.
     val album = remember(site, info) {
         val page = info
         if (site == Site.EROME && page != null) (listOf(page.entry) + page.related).distinctBy { it.url }
-        else emptyList()
+        else page?.albumVideos.orEmpty().takeIf { page?.related?.isNotEmpty() == true }.orEmpty()
     }
     if (chooseAlbum && album.isNotEmpty() && !full) {
-        AlbumDownloadDialog(album, saved.keys, images, folder?.name?.takeIf { writable },
+        AlbumDownloadDialog(site, album, saved.keys, images, folder?.name?.takeIf { writable },
             canDownload, dismiss = { chooseAlbum = false }) { selected ->
             chooseAlbum = false
             if (writable) model.saveBatch(site, selected, web)
@@ -167,7 +168,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
             info = web.watch(site, visit.entry)
         } catch (e: IOException) {
             failure = when (e) {
-                is UnsupportedPage -> "No supported video found on this page."
+                is UnsupportedPage -> "No direct media found. Open the original page in your browser."
                 is HttpFailure -> "Site returned HTTP ${e.status}."
                 else -> "Could not load the watch page."
             }
@@ -194,7 +195,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                 TextButton(onClick = back) { Text(backLabel) }
                 TextButton(onClick = {
                     try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(entry.url)))
+                        context.startActivity(Intent(Intent.ACTION_VIEW, entry.url.toUri()))
                     } catch (_: android.content.ActivityNotFoundException) {
                         Toast.makeText(context, "No browser available", Toast.LENGTH_SHORT).show()
                     }
@@ -209,10 +210,14 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                 if (failure != null) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(failure.orEmpty(), color = Color.White)
-                        Button(onClick = { attempt++ }) { Text("Retry video") }
+                        Button(onClick = { attempt++ }) { Text("Retry") }
                     }
                 } else if (url == null) {
                     CircularProgressIndicator()
+                } else if (info?.photo == true) {
+                    AsyncImage(model = url, imageLoader = images, contentDescription = entry.details,
+                        contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                        onError = { failure = "Could not load this photo." })
                 } else {
                     val player = remember(url) { webPlayer(context, media) }
                     DisposableEffect(player) {
@@ -283,7 +288,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                         }
                     }
                     AndroidView(factory = { viewContext ->
-                        (android.view.LayoutInflater.from(viewContext).inflate(R.layout.browse_player, null) as PlayerView).apply {
+                        (android.view.LayoutInflater.from(viewContext).inflate(R.layout.browse_player, android.widget.FrameLayout(viewContext), false) as PlayerView).apply {
                         setKeepContentOnPlayerReset(true)
                         controllerShowTimeoutMs = 2600
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
@@ -327,7 +332,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                     val localUri = saved[entry.url]
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LibraryActions(site, entry)
-                        FilledTonalButton(enabled = localUri != null || (url != null && canDownload),
+                        if (info?.photo != true) FilledTonalButton(enabled = localUri != null || (url != null && canDownload),
                             onClick = {
                                 when {
                                     localUri != null -> openSaved(localUri)
@@ -359,7 +364,7 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
                         }
                     }
                 }
-                if (related.isNotEmpty()) item { Text(if (site == Site.EROME && info?.related?.isNotEmpty() == true) "More in this album" else "Related videos", style = MaterialTheme.typography.titleMedium) }
+                if (related.isNotEmpty()) item { Text(if ((site == Site.EROME || site == Site.DUAVN) && info?.related?.isNotEmpty() == true) "More in this album" else "Related videos", style = MaterialTheme.typography.titleMedium) }
                 items(related, key = { it.url }) { item ->
                     VideoCard(site, item, images, item.url in queued, compact = true) { next(item) }
                 }
@@ -369,14 +374,14 @@ private fun WatchPage(site: Site, visit: Visit, web: WebSources, model: LibraryM
 }
 
 @Composable
-private fun AlbumDownloadDialog(
-    album: List<Listing>, savedUrls: Set<String>, images: ImageLoader, writableFolder: String?,
+internal fun AlbumDownloadDialog(
+    site: Site, album: List<Listing>, savedUrls: Set<String>, images: ImageLoader, writableFolder: String?,
     canDownload: Boolean, dismiss: () -> Unit, download: (List<Listing>) -> Unit,
 ) {
     var selected by remember(album) { mutableStateOf(emptySet<String>()) }
     var reviewing by remember(album) { mutableStateOf(false) }
     val all = remember(album) { album.mapTo(linkedSetOf()) { it.url } }
-    val valid = selected.size in 1..MAX_WEB_DOWNLOAD_BATCH
+    val valid = selected.isNotEmpty()
     AlertDialog(
         onDismissRequest = { if (reviewing) reviewing = false else dismiss() },
         title = { Text(if (reviewing) "Download selected videos?" else "Select album videos") },
@@ -384,9 +389,9 @@ private fun AlbumDownloadDialog(
             if (reviewing) {
                 val count = selected.size
                 val videos = if (count == 1) "1 selected video" else "$count selected videos"
-                val destination = writableFolder?.let { "$it/${sourceDownloadFolder(Site.EROME)}" }
+                val destination = writableFolder?.let { "$it/${sourceDownloadFolder(site)}" }
                 val location = if (destination != null) "Save $videos to $destination."
-                    else "Choose a writable library folder to save $videos in ${sourceDownloadFolder(Site.EROME)}."
+                    else "Choose a writable library folder to save $videos in ${sourceDownloadFolder(site)}."
                 Text("$location Videos already saved in this library will be skipped. " +
                     "Only download videos you’re authorized to save.")
             } else {
@@ -398,8 +403,7 @@ private fun AlbumDownloadDialog(
                         }
                     }
                     if (selected.size > MAX_WEB_DOWNLOAD_BATCH) {
-                        Text("Choose up to $MAX_WEB_DOWNLOAD_BATCH videos per download.",
-                            color = MaterialTheme.colorScheme.error)
+                        Text("Downloads are queued in batches of $MAX_WEB_DOWNLOAD_BATCH.")
                     }
                     LazyColumn(Modifier.heightIn(max = 270.dp)) {
                         items(album, key = { it.url }) { clip ->

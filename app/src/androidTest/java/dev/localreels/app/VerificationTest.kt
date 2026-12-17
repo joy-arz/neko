@@ -13,6 +13,16 @@ import org.junit.Test
 class VerificationTest {
     private val runner = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun verifiedCardsStayOnOrigin() {
+        val site = Site.MISSAV
+        val rows = org.json.JSONArray()
+        for (i in 1..3) rows.put(org.json.JSONArray(listOf("${site.home}en/test-$i", "Clip $i", "")))
+        check(renderedCatalog(site, site.home, rows.toString())?.items?.size == 3)
+        rows.put(0, org.json.JSONArray(listOf("https://outside.invalid/en/test-5", "Clip", "")))
+        check(renderedCatalog(site, site.home, rows.toString()) == null)
+        check(renderedCatalog(site, site.home, "null") == null)
+    }
+
     @Test fun distinctBadges() {
         val marks = Site.entries.map { it.badgeLetters }
         check(marks.all { it.length in 1..2 })

@@ -17,34 +17,33 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-enum class Site(val label: String, val home: String, val browserOnly: Boolean = false) {
+enum class Site(val label: String, val home: String) {
     RULE34("Rule34Video", "https://rule34video.com/"),
     PORNHUB("Pornhub", "https://www.pornhub.com/"),
     KINGBOKEP("KingBokep", "https://kingbokep.tv/"),
     KANTOTPLUS("KantotPlus · PinayHunter", "https://pinayhunter.org/"),
     REDGIFS("RedGIFs", "https://www.redgifs.com/"),
     EROME("EroMe", "https://www.erome.com/"),
-    BOKEPMUN("Bokepmun", "https://bokepmun.in/", browserOnly = true),
     FAPCAT("FapCat", "https://fapcat.com/"),
     MISSAV("MissAV", "https://missav.ws/"),
-    PINAYUM("Pinayum", "https://pinayum.cx/", browserOnly = true),
     BOKEPSMP("BokepSMP", "https://bokepsmp.net/"),
     NUSAREBORN("Nusareborn", "https://nusareborn.in/"),
     SEBOKEP("Sebokep", "https://www.sebokep.com/"),
     PEMERSATU("Pemersatu", "https://video.pemersatu.org/"),
     DUAVN("Duavn", "https://duavn.cyou/"),
+    KELASMALAM("Kelas Malam", "https://kelasmalam.net/"),
     NGENTUB("Ngentub", "https://ngentub.cc/");
 
     fun allows(raw: String) = raw.toHttpUrlOrNull()?.let(::accepts) == true
 
     val manualVerification: Boolean get() = this == FAPCAT || this == MISSAV
-    val hasBatchDownloads: Boolean get() = this != EROME && !browserOnly && !manualVerification
-    val hasCategories: Boolean get() = this != EROME && !browserOnly && !manualVerification
-    val hasNativeSearch: Boolean get() = !browserOnly && !manualVerification
-    val usesExternalBrowser: Boolean get() = browserOnly || manualVerification || this in publicCatalogs
+    val hasBatchDownloads: Boolean get() = this != EROME && !manualVerification
+    val hasCategories: Boolean get() = this != EROME && !manualVerification
+    val hasNativeSearch: Boolean get() = !manualVerification
+    val usesExternalBrowser: Boolean get() = manualVerification || this in publicCatalogs
 
     fun browserUrl(query: String, category: Category? = null, filter: NativeFilter = NativeFilter()): String = when {
-        browserOnly || manualVerification -> home
+        manualVerification -> home
         this in publicCatalogs -> filter.apply(this, category?.takeIf { it.validFor(this) }?.url?.toHttpUrl()
             ?: PublicCatalog(this).first(query)).toString()
         this == EROME -> Erome.first(query).toString()
@@ -91,7 +90,6 @@ private val video = Regex("/videos?/\\d+(?:/.*)?")
 fun parseListing(site: Site, address: String, body: String): Page {
     if (!site.allows(address)) throw UnsupportedPage()
     val url = address.toHttpUrl()
-    if (site.browserOnly) throw UnsupportedPage()
     if (site.manualVerification) return StructuredCatalog(site).parse(url, body)
     if (site in publicCatalogs) return PublicCatalog(site).parse(url, body)
     if (site == Site.EROME) return Erome.parse(url, body)
@@ -215,16 +213,38 @@ class WebSources internal constructor(private val client: OkHttpClient) {
     }
 
     suspend fun resolve(site: Site, listing: Listing): String = withContext(Dispatchers.IO) {
-        if (site.browserOnly || !site.allows(listing.url)) throw UnsupportedPage()
-        if (site == Site.EROME || site == Site.REDGIFS) return@withContext watch(site, listing).stream
+        if (!site.allows(listing.url)) throw UnsupportedPage()
+        if (site == Site.EROME || site == Site.REDGIFS || site == Site.DUAVN || site == Site.BOKEPSMP) {
+            val item = watch(site, listing)
+            if (item.photo) throw UnsupportedPage()
+            return@withContext item.stream
+        }
         val html = fetch(listing.url.toHttpUrl())
         findStream(site, listing.url, html) ?: throw UnsupportedPage()
     }
 
     suspend fun watch(site: Site, listing: Listing): WatchInfo = withContext(Dispatchers.IO) {
-        if (site.browserOnly || !site.allows(listing.url)) throw UnsupportedPage()
+        if (!site.allows(listing.url)) throw UnsupportedPage()
         when (site) {
+            Site.BOKEPSMP -> {
+                val html = fetch(listing.url.toHttpUrl())
+                try {
+                    parseWatch(site, listing, html)
+                } catch (_: UnsupportedPage) {
+                    val frame = Jsoup.parse(html, listing.url).select("iframe[src]").asSequence()
+                        .mapNotNull { it.absUrl("src").toHttpUrlOrNull() }
+                        .firstOrNull { it.isHttps && it.port == 443 && it.host == "v.fbplay.vip" &&
+                            it.username.isEmpty() && it.password.isEmpty() } ?: throw UnsupportedPage()
+                    val player = fetch(frame)
+                    val stream = Regex(""""video"\s*:\s*"([^"]+)"""").findAll(player)
+                        .map { it.groupValues[1].replace("\\/", "/") }
+                        .firstOrNull { site.mediaAllowed(it) && it.toHttpUrl().encodedPath.endsWith(".m3u8") }
+                        ?: throw UnsupportedPage()
+                    WatchInfo(stream, listing, "", null, emptyList())
+                }
+            }
             Site.REDGIFS -> red.watch(listing)
+            Site.DUAVN -> Duavn.watch(listing, fetch(listing.url.toHttpUrl().newBuilder().fragment(null).build()))
             Site.EROME -> Erome.watch(listing, fetch(listing.url.toHttpUrl()))
             else -> parseWatch(site, listing, fetch(listing.url.toHttpUrl()))
         }
@@ -240,7 +260,6 @@ class WebSources internal constructor(private val client: OkHttpClient) {
         filter: NativeFilter = NativeFilter()
     ): Page = withContext(Dispatchers.IO) {
         check(enabled) { "Source disabled" }
-        if (site.browserOnly) throw UnsupportedPage()
         require(category == null || (query.isEmpty() && category.validFor(site)))
         require(next == null || site.allows(next))
         val cursor = if (filter.active) "filter/${filter.order}/${filter.window}/${next.orEmpty()}" else next
@@ -272,7 +291,7 @@ class WebSources internal constructor(private val client: OkHttpClient) {
                         Site.KANTOTPLUS -> ""
                         Site.BOKEPSMP -> "categories"
                         Site.NUSAREBORN -> "movies/"
-                        Site.PEMERSATU, Site.DUAVN -> ""
+                        Site.PEMERSATU, Site.DUAVN, Site.KELASMALAM -> ""
                         else -> "categories/"
                     }
                     val body = fetch(url.toHttpUrl())

@@ -12,6 +12,8 @@ import android.view.TextureView
 import dev.jdtech.mpv.MPVLib
 
 /** Each page owns its descriptor until mpv stops reading it. All JNI calls are serialized. */
+// Created only by AndroidView with a descriptor and callbacks. XML inflation cannot supply them.
+@android.annotation.SuppressLint("ViewConstructor")
 internal class VideoTexture(
     context: Context,
     private val uri: Uri,

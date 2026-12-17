@@ -1,5 +1,7 @@
 package dev.localreels.app
 
+import androidx.core.net.toUri
+
 import android.app.Application
 import okio.Path.Companion.toOkioPath
 import android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -16,6 +18,10 @@ import dev.localreels.source.Site
 import dev.localreels.source.WebSources
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 internal const val MAX_WEB_DOWNLOAD_BATCH = 50
 private const val BATCH_CLIP_TIMEOUT_MS = 5 * 60 * 1000L
@@ -165,7 +171,7 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                     // A broken first file must not hold the startup rescan indefinitely.
                     withTimeoutOrNull(1_500) { displayed.await() }
                 }
-                val tree = selected ?: previous?.let { Uri.parse(it.uri) } ?: return@launch
+                val tree = selected ?: previous?.let { it.uri.toUri() } ?: return@launch
                 if (selected != null) {
                     resolver.takePersistableUriPermission(tree, FLAG_GRANT_READ_URI_PERMISSION)
                     try {
@@ -181,7 +187,7 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                     throw failure
                 }
                 if (previous != null && previous.uri != folder.uri) {
-                    release(Uri.parse(previous.uri))
+                    release(previous.uri.toUri())
                     dismissSave()
                 }
                 val items = library.items()
@@ -216,45 +222,71 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
 
     private val saveState = MutableStateFlow<SaveStatus?>(null)
     internal val saving = saveState.asStateFlow()
-    private var job: Job? = null
+    // Queue ownership and UI counters are confined to the main dispatcher.
+    private val batches = mutableMapOf<Job, Site>()
+    private val reserved = mutableSetOf<Pair<Site, String>>()
+    private val slots = Semaphore(2)
+    private val publication = Mutex()
+    private val directories = mutableMapOf<Pair<String, String>, BatchDirectory>()
+    private var active = 0
+
+    private fun progress(status: SaveStatus, message: String, percent: Int? = null) {
+        val count = reserved.size
+        saveState.value = if (count <= 1) status.copy(message = message, percent = percent)
+            else status.copy(message = "$active active · $count remaining")
+    }
+
+    internal fun cancelSite(site: Site) {
+        batches.filterValues { it == site }.keys.toList().forEach { it.cancel() }
+    }
 
     fun cancelSave() {
         val status = saveState.value ?: return
         if (!status.running || status.publishing) return
         saveState.value = status.copy(message = "Stopping…", percent = null)
-        job?.cancel()
+        batches.keys.toList().forEach { it.cancel() }
     }
     fun dismissSave() { if (saveState.value?.running == false) saveState.value = null }
 
     internal fun save(site: Site, entry: Listing, stream: String, client: OkHttpClient) =
         enqueue(site, listOf(entry)) { stream to client }
 
-    internal fun saveBatch(site: Site, entries: List<Listing>, web: WebSources) =
-        enqueue(site, webDownloadQueue(entries)) { web.resolve(site, it) to web.mediaClient(site, it.url) }
+    internal fun saveBatch(site: Site, entries: List<Listing>, web: WebSources) {
+        for (batch in downloadBatches(entries)) {
+            enqueue(site, batch) { web.resolve(site, it) to web.mediaClient(site, it.url) }
+        }
+    }
 
     internal fun enqueue(site: Site, queue: List<Listing>, source: suspend (Listing) -> Pair<String, OkHttpClient>) {
-        if (queue.isEmpty() || saving.value?.running == true || mutable.value.busy) return
+        if (queue.isEmpty() || mutable.value.busy) return
         val status = SaveStatus(site, queue.first(), "Checking downloads…")
         val tree = mutable.value.folder?.uri
         if (queue.size > MAX_WEB_DOWNLOAD_BATCH || tree == null || !writable(tree)) {
+            if (batches.isNotEmpty()) return
             saveState.value = status.copy(message = if (queue.size > MAX_WEB_DOWNLOAD_BATCH)
                 "Select up to $MAX_WEB_DOWNLOAD_BATCH videos." else "Choose a writable library folder.", running = false)
             return
         }
-        saveState.value = status
-        job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        val accepted = webDownloadQueue(queue).filter { reserved.add(site to it.url) }
+        if (accepted.isEmpty()) return
+        val outstanding = accepted.map { site to it.url }.toMutableSet()
+        fun finished(url: String) {
+            if (outstanding.remove(site to url)) reserved.remove(site to url)
+        }
+        progress(status, status.message)
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val app = getApplication<LocalReelsApplication>()
             var saved = 0
             var skipped = 0
             var failed = 0
             var last: MediaItem? = null
-            val single = queue.size == 1
+            val single = accepted.size == 1
             try {
                 val known = app.lists.jobs(tree).first().filter { it.source == site.name }.associateBy { it.url }
                 val legacy = app.lists.entries(site.name, DOWNLOADS).first().associateBy { it.url }
                 val indexed = withContext(Dispatchers.Default) { mutable.value.byUri }
                 val now = System.currentTimeMillis()
-                val pending = queue.mapIndexedNotNull { index, entry ->
+                val pending = accepted.mapIndexedNotNull { index, entry ->
                     val old = known[entry.url]
                     val item = indexed[old?.uri ?: legacy[entry.url]?.localUri]
                     when {
@@ -264,6 +296,7 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                         }
                         item != null -> {
                             app.lists.put(entry.record(site, DOWNLOADS).copy(localUri = item.uri))
+                            finished(entry.url)
                             skipped++
                             last = item
                             null
@@ -272,17 +305,29 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 app.lists.journal(pending)
-                val directory = BatchDirectory()
-                for ((index, row) in pending.withIndex()) {
-                    ensureActive()
-                    val current = status.copy(entry = row.listing(), message = "Saving ${index + 1}/${pending.size}")
-                    saveState.value = current
-                    val result = saveClip(row, directory, { source(current.entry) },
-                        { saveState.value = current.copy(percent = it) },
-                        { saveState.value = current.copy(message = "Verifying copy…") })
-                    if (result == null) failed++ else {
-                        saved++
-                        last = result
+                coroutineScope {
+                    pending.forEachIndexed { index, row ->
+                        launch {
+                            slots.withPermit {
+                                ensureActive()
+                                active++
+                                val current = status.copy(entry = row.listing())
+                                try {
+                                    val label = "Saving ${index + 1}/${pending.size}"
+                                    progress(current, label)
+                                    val result = saveClip(row, { source(current.entry) },
+                                        { progress(current, label, it) },
+                                        { progress(current, "Verifying copy…") })
+                                    if (result == null) failed++ else {
+                                        saved++
+                                        last = result
+                                    }
+                                } finally {
+                                    active--
+                                    finished(row.url)
+                                }
+                            }
+                        }
                     }
                 }
                 ensureActive()
@@ -292,17 +337,26 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                     single -> "Saved to ${last?.relativePath}"
                     else -> "Saved $saved · Already saved $skipped · Failed $failed"
                 }
-                saveState.value = status.copy(message = message, running = false, savedUri = if (single) last?.uri else null)
+                if (batches.size == 1) saveState.value = status.copy(message = message, running = false, savedUri = if (single) last?.uri else null)
             } catch (cancelled: CancellationException) {
-                saveState.value = status.copy(message = "Save cancelled.", running = false)
+                if (batches.size == 1) saveState.value = status.copy(message = "Save cancelled.", running = false)
                 throw cancelled
             } catch (_: Exception) {
-                saveState.value = status.copy(message = "Download interrupted. Check storage and retry in Downloads.", running = false)
+                if (batches.size == 1) saveState.value = status.copy(message = "Download interrupted. Check storage and retry in Downloads.", running = false)
             }
         }
+        batches[job] = site
+        job.invokeOnCompletion {
+            batches.remove(job)
+            reserved.removeAll(outstanding)
+            if (batches.isEmpty()) directories.clear()
+            if (batches.isEmpty() && saveState.value?.running == true)
+                saveState.value = status.copy(message = "Save cancelled.", running = false)
+        }
+        job.start()
     }
 
-    private suspend fun saveClip(initial: Download, directory: BatchDirectory, source: suspend () -> Pair<String, OkHttpClient>,
+    private suspend fun saveClip(initial: Download, source: suspend () -> Pair<String, OkHttpClient>,
                                  progress: (Int) -> Unit, publishing: () -> Unit): MediaItem? {
         val app = getApplication<LocalReelsApplication>()
         var staged: File? = null
@@ -318,26 +372,29 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
                 exportVideo(app, stream, client, file, progress)
                 file
             } ?: throw java.io.IOException("Export timeout")
-            publishing()
-            val item = withContext(Dispatchers.IO) {
-                val uri = publishVideo(resolver, Uri.parse(row.tree), row.title, exported, folder, directory) { temp, name, digest ->
-                    row = row.copy(phase = "Publishing", temp = temp.toString(), name = name, digest = digest)
-                    app.lists.journal(listOf(row))
-                }
-                withContext(NonCancellable) {
-                    row = row.copy(uri = uri.toString())
-                    app.lists.journal(listOf(row))
-                    resolver.videoMetadata(uri, folder).also {
-                        directory.names?.add(it.name.lowercase())
-                        app.completeDownload(row, it)
+            return publication.withLock {
+                publishing()
+                val item = withContext(Dispatchers.IO) {
+                    val directory = directories.getOrPut(row.tree to row.source) { BatchDirectory() }
+                    val uri = publishVideo(resolver, row.tree.toUri(), row.title, exported, folder, directory) { temp, name, digest ->
+                        row = row.copy(phase = "Publishing", temp = temp.toString(), name = name, digest = digest)
+                        app.lists.journal(listOf(row))
+                    }
+                    withContext(NonCancellable) {
+                        row = row.copy(uri = uri.toString())
+                        app.lists.journal(listOf(row))
+                        resolver.videoMetadata(uri, folder).also {
+                            directory.names?.add(it.name.lowercase())
+                            app.completeDownload(row, it)
+                        }
                     }
                 }
+                mutable.value = withContext(Dispatchers.Default) {
+                    val previous = mutable.value
+                    previous.copy(items = previous.items.filterNot { it.uri == item.uri } + item)
+                }
+                item
             }
-            mutable.value = withContext(Dispatchers.Default) {
-                val previous = mutable.value
-                previous.copy(items = previous.items.filterNot { it.uri == item.uri } + item)
-            }
-            return item
         } catch (failure: Exception) {
             withContext(NonCancellable) {
                 try {
@@ -354,6 +411,9 @@ class LibraryModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+internal fun downloadBatches(entries: List<Listing>): List<List<Listing>> =
+    entries.distinctBy { it.url }.chunked(MAX_WEB_DOWNLOAD_BATCH)
 
 // Keep one extra entry so the caller can reject, not silently truncate, an oversized batch.
 internal fun webDownloadQueue(entries: List<Listing>): List<Listing> =

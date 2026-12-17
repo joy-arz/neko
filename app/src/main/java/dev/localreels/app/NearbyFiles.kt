@@ -1,5 +1,7 @@
 package dev.localreels.app
 
+import androidx.core.net.toUri
+
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import android.graphics.Bitmap
@@ -27,7 +29,7 @@ internal class LocalSelection(private val app: LocalReelsApplication, private va
         require(items.size in 1..MAX_ITEMS)
         return items.mapIndexed { index, item ->
             currentCoroutineContext().ensureActive()
-            val uri = Uri.parse(item.uri)
+            val uri = item.uri.toUri()
             val fd = requireNotNull(app.contentResolver.openFileDescriptor(uri, "r"))
             val input = ParcelFileDescriptor.AutoCloseInputStream(fd)
             sources.add(input)
@@ -107,10 +109,13 @@ internal suspend fun receiveFiles(app: LocalReelsApplication, tree: Uri, wire: W
         val partial = File(work, "${file.id}.partial")
         val receipt = File(work, "${file.id}.uri")
         val needed = (file.size - partial.length()).coerceAtLeast(0L)
-        val available = work.usableSpace
+        val storage = app.getSystemService(android.os.storage.StorageManager::class.java)
+        val available = try {
+            storage.getAllocatableBytes(storage.getUuidForPath(work))
+        } catch (_: IOException) { 0L }
         if (available > 0 && needed > available) throw IOException("Insufficient temporary storage")
         val intent = File(work, "${file.id}.publishing")
-        val existing = if (receipt.exists()) Uri.parse(receipt.readText()) else if (intent.isFile) {
+        val existing = if (receipt.exists()) receipt.readText().toUri() else if (intent.isFile) {
             // A process may have died after rename and before the receipt write.
             // The peer digest below must still match before a candidate is reused.
             val expectedName = intent.readText()

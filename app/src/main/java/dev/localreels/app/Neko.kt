@@ -1,6 +1,10 @@
 @file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package dev.localreels.app
 
+import androidx.core.content.edit
+
+import androidx.core.net.toUri
+
 import android.content.Context
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -179,7 +183,7 @@ internal fun LibraryScreen(state: LibraryState, model: LibraryModel, saving: Sav
 internal fun Tile(file: MediaItem, share: (() -> Unit)? = null, open: () -> Unit) {
     val app = LocalContext.current.applicationContext as LocalReelsApplication
     val request = remember(file.uri) {
-        ImageRequest.Builder(app).data(android.net.Uri.parse(file.uri)).apply {
+        ImageRequest.Builder(app).data(file.uri.toUri()).apply {
             if (file.video) videoFrameMicros(0)
             size(360, 480)
         }.build()
@@ -219,7 +223,7 @@ internal fun Preferences(close: () -> Unit, updates: Updates, model: LibraryMode
                     listOf(2f, 2.5f, 3f).forEach { rate ->
                         Choice("${rate.toString().removeSuffix(".0")}×", speed == rate) {
                             speed = rate
-                            prefs.edit().putFloat("boost", rate).apply()
+                            prefs.edit { putFloat("boost", rate) }
                         }
                     }
                 }

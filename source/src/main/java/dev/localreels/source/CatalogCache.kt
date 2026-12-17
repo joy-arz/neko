@@ -24,7 +24,7 @@ class CatalogCache(private val root: File, private val maxBytesPerSite: Long = 1
 
     @Synchronized internal fun read(key: CatalogKey): CachedPage? {
         val path = file(key)
-        if (!path.isFile) return null
+        if (!Files.isRegularFile(path.toPath())) return null
         try {
             if (path.length() > maxBytesPerSite) throw IOException()
             return DataInputStream(path.inputStream().buffered()).use { data ->

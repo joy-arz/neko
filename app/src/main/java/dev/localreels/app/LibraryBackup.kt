@@ -45,8 +45,9 @@ internal data class LibraryBackup(val favorites: List<String>, val records: List
             val favorites = root.getJSONArray("favorites")
             val paths = items.groupBy { it.relativePath }
             val matches = (0 until favorites.length()).mapNotNull { paths[favorites.getString(it)]?.singleOrNull()?.uri }
-            val records = List(rows.length()) {
+            val records = (0 until rows.length()).mapNotNull {
                 val obj = rows.getJSONObject(it)
+                if (obj.getString("site") in setOf("BOKEPMUN", "PINAYUM")) return@mapNotNull null
                 val source = Site.valueOf(obj.getString("site"))
                 val url = obj.getString("url")
                 val name = obj.getString("list").trim()

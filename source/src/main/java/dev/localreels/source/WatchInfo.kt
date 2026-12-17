@@ -8,7 +8,8 @@ import java.time.format.DateTimeParseException
 import java.util.Locale
 
 data class WatchInfo(val stream: String, val entry: Listing, val description: String,
-                     val category: Category?, val related: List<Listing>)
+                     val category: Category?, val related: List<Listing>,
+                     val photo: Boolean = false, val albumVideos: List<Listing> = emptyList())
 
 private fun videoObject(value: Any?, depth: Int = 0): JSONObject? {
     if (depth > 6) return null

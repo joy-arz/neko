@@ -1,5 +1,9 @@
 package dev.localreels.app
 
+import androidx.core.content.edit
+
+import androidx.core.net.toUri
+
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -61,7 +65,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(received, state.busy, saving?.running) {
                 if (received > 0 && !state.busy && saving?.running != true && state.folder != null) {
                     app.received.compareAndSet(received, 0L)
-                    library.scan(Uri.parse(state.folder!!.uri))
+                    library.scan(state.folder!!.uri.toUri())
                 }
             }
             val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
@@ -88,7 +92,7 @@ class MainActivity : ComponentActivity() {
             var target by remember(order) { mutableStateOf<String?>(null) }
             val changeFilter: (LibraryFilter) -> Unit = { next ->
                 if (filter.order != next.order && folder != null) {
-                    preferences.edit().putString(folder, next.order.name).apply()
+                    preferences.edit { putString(folder, next.order.name) }
                 }
                 if (next != filter) {
                     target = null
@@ -201,8 +205,8 @@ class MainActivity : ComponentActivity() {
                         gridRevision++
                         manage = false
                     }, files = files, filter = filter, favorites = favorites, change = changeFilter,
-                        choose = { picker.launch(state.folder?.let { Uri.parse(it.uri) }) },
-                        scan = { state.folder?.let { library.scan(Uri.parse(it.uri)) } },
+                        choose = { picker.launch(state.folder?.let { it.uri.toUri() }) },
+                        scan = { state.folder?.let { library.scan(it.uri.toUri()) } },
                         browse = { browse = true }, settings = { settings = true },
                         nearby = nearby, resume = { manage = false }, open = openSaved)
                 }

@@ -17,8 +17,10 @@ internal fun Site.mediaAllowed(raw: String): Boolean {
         Site.EROME -> Regex("[sv][0-9]+[.]erome[.]com").matches(url.host)
         Site.RULE34 -> url.host.endsWith(".rule34video.com") || url.host.endsWith(".boomio-cdn.com")
         Site.KINGBOKEP -> url.host == "assets.kingbokep.video" || url.host == "stream.kingbokep.video"
-        Site.KANTOTPLUS -> url.host == "pinaysource.xyz"
+        Site.KANTOTPLUS -> url.host in setOf("pinaysource.xyz", "pahindot.ph")
+        Site.DUAVN -> url.host == "heyzotv.site"
         Site.PORNHUB -> url.host.endsWith(".phncdn.com")
+        Site.BOKEPSMP -> url.host in setOf("hls-cdn77.xvideos-cdn.com", "hls-gcore.xvideos-cdn.com")
         Site.SEBOKEP -> url.host == "vid-media-1.drstream.cc" &&
             stillImage(url.encodedPath)
         Site.PEMERSATU -> stillImage(url.encodedPath) && (url.host == "img.lulustream.co" ||
@@ -68,10 +70,11 @@ internal fun findStream(site: Site, address: String, html: String, doc: org.jsou
         }
     }
     candidates += doc.select("video[src], video source[src]").map { it.absUrl("src") }
+    candidates += doc.select("video[data-src], video source[data-src]").map { it.absUrl("data-src") }
     candidates += direct.findAll(html).sortedBy { it.value.contains("contentUrl") }.map { it.groupValues[1].replace("\\/", "/") }
     candidates += doc.select("meta[itemprop=contentUrl],meta[property=og:video],meta[property=og:video:secure_url]").map { it.absUrl("content") }
     return candidates.firstOrNull { raw ->
         val path = raw.toHttpUrlOrNull()?.encodedPath.orEmpty().trimEnd('/')
-        site.mediaAllowed(raw) && (path.endsWith(".mp4", true) || path.endsWith(".m3u8", true))
+        site.mediaAllowed(raw) && path.substringAfterLast('.').lowercase() in setOf("mp4", "m3u8", "webm", "m4v")
     }
 }

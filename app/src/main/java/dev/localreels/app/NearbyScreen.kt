@@ -1,5 +1,7 @@
 package dev.localreels.app
 
+import androidx.core.net.toUri
+
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -229,7 +231,7 @@ internal fun NearbyScreen(library: LibraryState, model: LibraryModel, seed: Stri
                 OutlinedButton(onClick = nearby::decline) { Text(if (review) "Decline" else if (state.stage == Stage.TRANSFER) "Pause" else "Cancel") }
                 if (review) Button(enabled = model.writable(folder) && !library.busy && saving?.running != true,
                     onClick = {
-                        val tree = Uri.parse(requireNotNull(folder))
+                        val tree = requireNotNull(folder).toUri()
                         nearby.accept { wire, files, progress ->
                             var published = false
                             try {

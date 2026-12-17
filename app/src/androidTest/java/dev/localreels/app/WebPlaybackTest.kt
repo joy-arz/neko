@@ -37,6 +37,61 @@ class WebPlaybackTest {
         play(stream, web.mediaClient(site, item.url))
     }
 
+    @Test fun sourceMatrix() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("matrix") == "true")
+        val web = WebSources(encryptedDns = true)
+        val failures = mutableListOf<String>()
+        val context = instrumentation.targetContext
+        for (site in Site.entries) {
+            fun report(stage: String, result: String) {
+                android.util.Log.i("NekoMatrix", "${site.name} $stage $result")
+            }
+            fun <T> probe(stage: String, action: () -> T): T? = try {
+                action().also { report(stage, "PASS") }
+            } catch (e: Exception) {
+                report(stage, if (e is dev.localreels.source.HttpFailure) "HTTP-${e.status}" else e.javaClass.simpleName)
+                null
+            }
+            val term = when (site) {
+                Site.KINGBOKEP -> "ai"
+                Site.KANTOTPLUS -> "na"
+                Site.DUAVN -> "em"
+                Site.RULE34, Site.PORNHUB, Site.EROME, Site.REDGIFS -> "fitness"
+                else -> "viral"
+            }
+            fun catalog(query: String) = runBlocking {
+                web.load(site, true, query).also { check(!it.cached && it.items.isNotEmpty()) }.items
+            }
+            val home = probe("browse") { catalog("") }
+            val search = if (site.hasNativeSearch) probe("search") { catalog(term) } else {
+                report("search", "UNSUPPORTED")
+                null
+            }
+            var played = false
+            var downloaded = false
+            for (entry in (home.orEmpty().take(2) + search.orEmpty().take(1)).distinctBy { it.url }) {
+                val url = probe("resolve") { runBlocking { web.resolve(site, entry) } } ?: continue
+                val client = web.mediaClient(site, entry.url)
+                if (!played) played = probe("play") { play(url, client) } != null
+                if (!downloaded) downloaded = probe("export") {
+                    val file = java.io.File.createTempFile("matrix", ".mp4", context.cacheDir)
+                    try {
+                        runBlocking { kotlinx.coroutines.withTimeout(60000) {
+                            exportVideo(context, url, client, file, {}, previewMs = 3000)
+                        } }
+                        validateVideo(file)
+                    } finally {
+                        check(file.delete() || !file.exists())
+                    }
+                } != null
+                if (played && downloaded) break
+            }
+            report("result", "browse=${home != null} search=${search != null} play=$played export=$downloaded")
+            if (home == null || search == null || !played || !downloaded) failures.add(site.name)
+        }
+        check(failures.isEmpty()) { failures.joinToString() }
+    }
+
     @Test fun syntheticHls() {
         val segment = instrumentation.context.assets.open("bars.ts").use { it.readBytes() }
         val playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nbars.ts\n#EXT-X-ENDLIST\n"

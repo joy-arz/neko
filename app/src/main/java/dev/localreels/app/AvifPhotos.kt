@@ -1,6 +1,7 @@
 package dev.localreels.app
 
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DecodeResult
@@ -35,7 +36,7 @@ internal object AvifPhotos : Decoder.Factory {
                 val height = (options.size.height as? Dimension.Pixels)?.px ?: 2048
                 val limit = maxOf(width, height).coerceIn(256, 3072)
                 val scale = minOf(1.0, limit.toDouble() / maxOf(info.width, info.height))
-                val bitmap = Bitmap.createBitmap((info.width * scale).toInt().coerceAtLeast(1),
+                val bitmap = createBitmap((info.width * scale).toInt().coerceAtLeast(1),
                     (info.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                 check(AvifDecoder.decode(data, data.remaining(), bitmap, 2))
                 return DecodeResult(bitmap.asImage(), scale < 1.0)

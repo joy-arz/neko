@@ -30,6 +30,22 @@ class WebDownloadQueueTest {
         assertEquals(entries, webDownloadQueue(entries))
     }
 
+    @Test fun selectAllAcrossBatchesPreservesEveryDistinctUrl() {
+        val entries = (1..121).map(::clip)
+        val selection = VideoSelection()
+        selection.toggle(entries[4])
+        selection.toggle(entries[0])
+        assertEquals(listOf(entries[0], entries[4]), selection.selected(entries))
+        selection.toggle(entries[4])
+        assertEquals(listOf(entries.first()), selection.selected(entries))
+        selection.all(entries)
+        val batches = downloadBatches(selection.selected(entries) + entries)
+        assertEquals(listOf(50, 50, 21), batches.map { it.size })
+        assertEquals(entries, batches.flatten())
+        selection.clear()
+        assertTrue(!selection.active)
+    }
+
     private fun clip(index: Int) = Listing(
         "https://example.test/album${if (index == 1) "" else "#video-$index"}",
         "Synthetic clip",

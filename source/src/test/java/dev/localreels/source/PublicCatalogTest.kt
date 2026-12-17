@@ -14,6 +14,9 @@ class PublicCatalogTest {
         data class Fixture(val site: Site, val path: String, val card: (String) -> String,
                            val category: String, val first: String = "/")
         val fixtures = listOf(
+            Fixture(Site.KELASMALAM, "/indonesia/example/", { href ->
+                """<article class="loop-video"><a href="$href"><header class="entry-header">Sample clip</header></a></article>"""
+            }, "/category/sample/"),
             Fixture(Site.BOKEPSMP, "/videos/sample/123", { href ->
                 """<article class="loop-video"><a href="$href"><header class="entry-header">Sample clip</header></a></article>"""
             }, "/cate/sample"),
@@ -111,15 +114,8 @@ class PublicCatalogTest {
         assertNull(empty.next)
     }
 
-    @Test fun browserOnlyEntriesNeverFetchNatively() {
-        val web = web { error("Browser-only site made a native request") }
-        assertEquals(setOf(Site.BOKEPMUN, Site.PINAYUM),
-            Site.entries.filter { it.browserOnly }.toSet())
-        for (site in Site.entries.filter { it.browserOnly }) {
-            assertEquals(site.home, site.browserUrl("sample"))
-            assertFalse(site.hasCategories)
-            assertThrows(UnsupportedPage::class.java) { runBlocking { web.load(site, true, "") } }
-        }
+    @Test fun aliasesAndRetiredDomains() {
+        assertFalse(Site.entries.any { it.allows("https://bokepmun.in/") || it.allows("https://pinayum.cx/") })
         assertTrue(Site.DUAVN.allows("https://duavn.net/"))
         assertTrue(Site.DUAVN.allows("https://duavn.cyou/"))
         assertFalse(Site.DUAVN.allows("https://duavn.cyou.outside.invalid/"))
@@ -134,6 +130,25 @@ class PublicCatalogTest {
         assertTrue(Site.PEMERSATU.mediaAllowed("https://i0.wp.com/imgds.net/splash/example.jpg"))
         assertFalse(Site.PEMERSATU.mediaAllowed("https://i0.wp.com/outside.invalid/example.jpg"))
         assertFalse(Site.PEMERSATU.mediaAllowed("https://i0.wp.com/imgds.net/example.mp4"))
+    }
+
+    @Test fun onlyKnownPublicPlayerAndCdnAreUsed() {
+        val site = Site.BOKEPSMP
+        val listing = Listing(site.home + "videos/sample/123", "Sample", "")
+        val frame = "https://v.fbplay.vip/player/1"
+        val stream = "https://hls-gcore.xvideos-cdn.com/media.m3u8"
+        fun resolve(player: String, media: String): String = runBlocking {
+            web {
+                when (it) {
+                    listing.url -> 200 to """<iframe src="$player"></iframe>"""
+                    frame -> 200 to """<script>{"video":"$media"}</script>"""
+                    else -> error("Unexpected request")
+                }
+            }.resolve(site, listing)
+        }
+        assertEquals(stream, resolve(frame, stream))
+        assertThrows(UnsupportedPage::class.java) { resolve(frame.replace(".vip", ".vip.invalid"), stream) }
+        assertThrows(UnsupportedPage::class.java) { resolve(frame, stream.replace(".com", ".com.invalid")) }
     }
 
     private fun web(reply: (String) -> Pair<Int, String>): WebSources =

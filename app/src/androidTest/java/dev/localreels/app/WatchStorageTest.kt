@@ -74,14 +74,15 @@ class WatchStorageTest {
             val pending = CompletableDeferred<Unit>()
             driver.runOnMainSync {
                 model.enqueue(site, clips) {
-                    if (it == clips[1]) {
+                    if (it != clips.first()) {
                         pending.complete(Unit)
                         awaitCancellation()
                     }
+                    withTimeout(15000) { pending.await() }
                     stream
                 }
             }
-            withTimeout(30000) { pending.await() }
+            withTimeout(30000) { model.state.first { it.items.size == state.items.size + 1 } }
             driver.runOnMainSync { model.cancelSave() }
             withTimeout(10000) { model.saving.first { it?.running == false } }
             val before = app.lists.jobs(tree.uri).first().filter { it.url.startsWith(site.home + id) }

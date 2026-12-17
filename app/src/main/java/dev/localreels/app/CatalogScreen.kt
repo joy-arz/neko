@@ -4,7 +4,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -128,6 +131,7 @@ internal fun CatalogScreen(site: Site, doh: Boolean, blockAds: Boolean, model: L
     }
     key(version) {
         val listState = rememberLazyGridState()
+        val selection = remember(site) { VideoSelection() }
         val restored = remember { model.catalogs[site]?.takeIf { it.matches(query, categoryUrl, filter, doh) } }
         var pages by remember { mutableStateOf(imported?.let { CatalogPages().append(it) }
             ?: restored?.pages ?: CatalogPages()) }
@@ -188,12 +192,10 @@ internal fun CatalogScreen(site: Site, doh: Boolean, blockAds: Boolean, model: L
         if (verifying) {
             VerificationView(site, blockAds, external = {
                 browserFailed = !openBrowser(context, site, site.browserUrl(query, category, filter))
-            }, close = { verifying = false }, testNative = {
-                val result = loadResults(retryRefresh, networkOnly = true)
-                if (result.cached || result.items.isEmpty()) false else {
-                    applyResults(result, retryRefresh)
-                    true
-                }
+            }, close = { verifying = false }, showCatalog = {
+                applyResults(it, true)
+            }, testNative = {
+                loadResults(fromStart = true, networkOnly = true)
             })
         } else if (watching != null) {
             if (site == Site.REDGIFS) {
@@ -228,7 +230,8 @@ internal fun CatalogScreen(site: Site, doh: Boolean, blockAds: Boolean, model: L
                 if (term == query && imported == null) refresh()
                 else restart(if (term.isEmpty()) category else null, term)
             }
-            if (searching) {
+            if (selection.active) SelectionBar(selection, pages.items, site, model, web)
+            else if (searching) {
                 val field = remember { FocusRequester() }
                 LaunchedEffect(field) { field.requestFocus() }
                 BackHandler { searching = false; draft = query }
@@ -240,7 +243,7 @@ internal fun CatalogScreen(site: Site, doh: Boolean, blockAds: Boolean, model: L
                     leadingIcon = { Tool(Icons.Rounded.Close, "Cancel search") { searching = false; draft = query } },
                     trailingIcon = { Tool(Icons.Rounded.Search, "Submit search") { submit() } })
             }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!selection.active) LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (site.hasNativeSearch && !searching) item {
                     if (query.isEmpty()) Tool(Icons.Rounded.Search, "Search") { searching = true }
                     else TextButton(onClick = { searching = true }, modifier = Modifier.widthIn(max = 160.dp)) {
@@ -260,7 +263,7 @@ internal fun CatalogScreen(site: Site, doh: Boolean, blockAds: Boolean, model: L
                 if (site.hasCategories) item { Choice(category?.title ?: if (site == Site.REDGIFS) "Trending tags" else "Categories", category != null) { directory = true } }
                 item { TextButton(onClick = { openSite() }) { Text(siteViewLabel) } }
                 if (site.hasBatchDownloads && pages.items.isNotEmpty()) item {
-                    TextButton(enabled = saving?.running != true && !library.busy &&
+                    TextButton(enabled = (saving?.running != true || model.writable(library.folder?.uri)) && !library.busy &&
                         pages.items.any { it.url !in downloaded }, onClick = {
                         downloadChoices = pages.items.filterNot { it.url in downloaded }
                     }) { Text("Select downloads") }
@@ -291,11 +294,11 @@ internal fun CatalogScreen(site: Site, doh: Boolean, blockAds: Boolean, model: L
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(pages.items, key = { it.url }) { item ->
-                        VideoCard(site, item, images, item.url in queued) { selectVideo(item) }
+                        VideoCard(site, item, images, item.url in queued, selection = selection) { selectVideo(item) }
                     }
                 }
             }
-            if (imported != null) results()
+            if (imported != null || selection.active) results()
             else PullToRefreshBox(refreshing, { refresh() }, Modifier.fillMaxSize()) { results() }
         }
     }
@@ -353,7 +356,7 @@ internal fun thumbnails(web: WebSources, site: Site): ImageLoader {
 
 @Composable
 internal fun VideoCard(site: Site, item: Listing, images: ImageLoader, queued: Boolean,
-                       compact: Boolean = false, open: () -> Unit) {
+                       compact: Boolean = false, selection: VideoSelection? = null, open: () -> Unit) {
     val details = listOf(item.author, item.published).filter(String::isNotBlank).joinToString(" · ")
         .ifBlank { item.details.takeUnless { it == item.duration }.orEmpty() }
     val text: @Composable (Modifier) -> Unit = { modifier ->
@@ -364,16 +367,28 @@ internal fun VideoCard(site: Site, item: Listing, images: ImageLoader, queued: B
                 color = MaterialTheme.colorScheme.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
         }
     }
-    val body = Modifier.fillMaxWidth().clickable(onClick = open)
+    val selecting = selection?.active == true
+    val checked = selecting && item.url in selection!!.urls
+    val body = Modifier.fillMaxWidth()
+        .then(if (checked) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else Modifier)
+        .semantics { if (selecting) selected = checked }
+        .combinedClickable(
+            onLongClickLabel = if (selection != null) "Select video" else null,
+            onLongClick = selection?.let { { it.toggle(item) } },
+            onClick = { if (selecting) selection?.toggle(item) else open() })
+    val actions: @Composable () -> Unit = {
+        if (selecting) Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(10.dp))
+        else LibraryActions(site, item, true)
+    }
     if (compact) Row(body, verticalAlignment = Alignment.CenterVertically) {
         Thumbnail(item, images, queued, Modifier.fillMaxWidth(.39f))
         text(Modifier.weight(1f).padding(start = 10.dp))
-        LibraryActions(site, item, true)
+        actions()
     } else Column(body) {
         Thumbnail(item, images, queued, Modifier.fillMaxWidth())
         Row(Modifier.padding(top = 4.dp)) {
             text(Modifier.weight(1f).padding(top = 3.dp))
-            LibraryActions(site, item, true)
+            actions()
         }
     }
 }

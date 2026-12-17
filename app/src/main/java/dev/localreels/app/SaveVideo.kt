@@ -32,7 +32,7 @@ internal data class SaveStatus(
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal suspend fun exportVideo(context: Context, stream: String, client: OkHttpClient,
-                                output: File, progress: (Int) -> Unit) = withContext(Dispatchers.Main.immediate) {
+                                output: File, progress: (Int) -> Unit, previewMs: Long? = null) = withContext(Dispatchers.Main.immediate) {
     val result = CompletableDeferred<Unit>()
     val factory = ExoPlayerAssetLoader.Factory(context, DefaultDecoderFactory.Builder(context).build(),
         Clock.DEFAULT, DefaultMediaSourceFactory(OkHttpDataSource.Factory(client)))
@@ -47,7 +47,11 @@ internal suspend fun exportVideo(context: Context, stream: String, client: OkHtt
             }
         }).build()
     try {
-        transformer.start(MediaItem.fromUri(stream), output.absolutePath)
+        val input = MediaItem.Builder().setUri(stream).apply {
+            if (previewMs != null) setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder().setEndPositionMs(previewMs).build())
+        }.build()
+        transformer.start(input, output.absolutePath)
         val holder = ProgressHolder()
         while (!result.isCompleted) {
             delay(350)

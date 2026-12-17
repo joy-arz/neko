@@ -1,4 +1,5 @@
 <resources>
+    <string name="play_pause">Play or pause</string>
     <plurals name="videos">
         <item quantity="one">%d video</item>
         <item quantity="other">%d videos</item>

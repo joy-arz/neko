@@ -15,7 +15,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import dev.localreels.source.Site
+import dev.localreels.source.*
+import org.json.JSONArray
+import org.json.JSONException
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -68,13 +70,51 @@ internal const val CHECK_VERIFICATION = """
 })()
 """
 
+// Read listing fields only. Session cookies and page scripts stay inside WebView.
+internal const val READ_CARDS = """
+(() => {
+  const rows = [];
+  for (const a of document.links) {
+    if (rows.length >= 100) break;
+    if (a.origin !== location.origin || a.search || a.hash || a.href.length > 2048) continue;
+    const img = a.querySelector('img,video');
+    if (!img || a.closest('nav,footer,aside')) continue;
+    const title = (a.title || img.alt || a.innerText || '').trim().slice(0,300);
+    if (title) rows.push([a.href,title,(img.currentSrc || img.poster || img.src || '').slice(0,2048)]);
+  }
+  return rows;
+})()
+"""
+
+internal fun renderedCatalog(site: Site, address: String, data: String): Page? {
+    if (!site.permitsPage(address) || data.length > 500000) return null
+    val current = address.toHttpUrl()
+    val rows = try { JSONArray(data) } catch (_: JSONException) { return null }
+    val items = (0 until minOf(rows.length(), 100)).mapNotNull { i ->
+        val row = rows.optJSONArray(i) ?: return@mapNotNull null
+        val link = row.optString(0).toHttpUrlOrNull() ?: return@mapNotNull null
+        if (!site.permitsPage(link.toString()) || link.host != current.host || link == current ||
+            link.query != null || link.fragment != null || link.toString().length > 2048) return@mapNotNull null
+        val path = link.encodedPath
+        val video = when (site) {
+            Site.MISSAV -> Regex("""/(?:[a-z]{2}(?:-[a-z]{2})?/)?[a-z0-9-]*[a-z][a-z0-9-]*-\d+[a-z0-9-]*/?""", RegexOption.IGNORE_CASE)
+            else -> Regex("""/(?:videos?|watch|v)/[\w-]+(?:/[\w-]+)?/?""")
+        }
+        if (!video.matches(path)) return@mapNotNull null
+        val title = row.optString(1).trim().take(300).ifEmpty { return@mapNotNull null }
+        val cover = row.optString(2).takeIf { site.permitsPage(it) && '?' !in it }
+        Listing(link.toString(), title, "", cover)
+    }.distinctBy { it.url }
+    return if (items.size >= 3) Page(items, null) else null
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal fun VerificationView(site: Site, blockAds: Boolean, external: () -> Unit, close: () -> Unit,
-                              testNative: suspend () -> Boolean) {
+                              showCatalog: (Page) -> Unit, testNative: suspend () -> Page) {
     require(site.manualVerification)
     var browser by remember { mutableStateOf<WebView?>(null) }
-    var message by remember { mutableStateOf("Complete any site prompts here. Then check access.") }
+    var message by remember { mutableStateOf("Finish any site prompts. Recognized listings open automatically.") }
     var loading by remember { mutableStateOf(true) }
     var options by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -96,18 +136,39 @@ internal fun VerificationView(site: Site, blockAds: Boolean, external: () -> Uni
             persistVerification()
         }
     }
-    fun check(web: WebView) {
-        val address = web.url ?: return
-        if (!site.permitsPage(address) || failed) return
-        web.evaluateJavascript(CHECK_VERIFICATION) { answer ->
-            if (browser !== web || address != web.url || failed || loading) return@evaluateJavascript
-            message = when (answer) {
-                "\"prompt\"" -> "Complete the prompt here. If it loops, update Android System WebView or use Site options."
-                "\"content\"" -> "Site content loaded. Persistent cookies are saved on this device."
-                else -> "Access unconfirmed. Finish any prompts and open a listing."
+    var navigation by remember { mutableIntStateOf(0) }
+    suspend fun evaluate(web: WebView, script: String): String = suspendCancellableCoroutine { result ->
+        web.evaluateJavascript(script) { if (result.isActive) result.resume(it.orEmpty()) }
+    }
+    fun accept(page: Page) {
+        showCatalog(page)
+        persistVerification()
+        close()
+    }
+    LaunchedEffect(browser, navigation, loading, failed, testingNative, resetting) {
+        val web = browser ?: return@LaunchedEffect
+        val address = web.url ?: return@LaunchedEffect
+        if (loading || failed || testingNative || resetting || !site.permitsPage(address)) return@LaunchedEffect
+        repeat(60) {
+            val signal = evaluate(web, CHECK_VERIFICATION)
+            if (web !== browser || web.url != address || loading || failed) return@LaunchedEffect
+            message = when (signal) {
+                "\"prompt\"" -> "Complete the site prompt to continue."
+                "\"content\"" -> {
+                    val cards = evaluate(web, READ_CARDS)
+                    val page = withContext(Dispatchers.Default) { renderedCatalog(site, address, cards) }
+                    if (web !== browser || web.url != address || loading || failed) return@LaunchedEffect
+                    if (page != null) {
+                        accept(page)
+                        return@LaunchedEffect
+                    }
+                    "Page loaded. No recognized catalog yet. Open the source’s video list."
+                }
+                else -> "Waiting for video listings. You can also retry the public catalog."
             }
-            persistVerification()
+            delay(2000)
         }
+        message = "Automatic check paused. Reload to check again."
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -117,18 +178,25 @@ internal fun VerificationView(site: Site, blockAds: Boolean, external: () -> Uni
                 nativeStatus = "Testing the native catalog…"
                 scope.launch {
                     try {
-                        if (testNative()) close()
-                        else nativeStatus = "Native access is still unavailable. Browse here or use the external browser."
-                    } catch (_: IOException) {
-                        nativeStatus = "Native access is still unavailable. Browse here or use the external browser."
+                        val page = testNative()
+                        if (!page.cached && page.items.isNotEmpty()) accept(page)
+                        else nativeStatus = "The public catalog returned no new listings."
+                    } catch (e: IOException) {
+                        nativeStatus = when (e) {
+                            is UnsupportedPage -> "Public catalog format unrecognized. Open a video list here."
+                            is HttpFailure -> "Public request returned HTTP ${e.status}. This browser has a separate session."
+                            is java.io.InterruptedIOException -> "Public request timed out."
+                            is javax.net.ssl.SSLException -> "Secure connection failed."
+                            else -> "Cannot reach the public catalog."
+                        }
                     } finally {
                         testingNative = false
                     }
                 }
-            }) { Text("Test native access") }
+            }) { Text("Retry public catalog") }
             Spacer(Modifier.weight(1f))
-            Tool(Icons.Rounded.Refresh, "Reload") { browser?.reload() }
-            Tool(Icons.Rounded.MoreVert, "Site options") { options = true }
+            Tool(Icons.Rounded.Refresh, "Reload") { if (!testingNative) browser?.reload() }
+            Tool(Icons.Rounded.MoreVert, "Site options") { if (!testingNative) options = true }
         }
         if (options) AlertDialog(onDismissRequest = { options = false },
             title = { Text(site.home.toHttpUrl().host) },
@@ -204,6 +272,7 @@ internal fun VerificationView(site: Site, blockAds: Boolean, external: () -> Uni
                                 fail(view, "Blocked a redirect outside this source.")
                                 return
                             }
+                            nativeStatus = null
                             failed = false
                             loading = true
                             if (!checking) message = "Loading ${site.label}…"
@@ -216,7 +285,7 @@ internal fun VerificationView(site: Site, blockAds: Boolean, external: () -> Uni
                                 fail(view, "Unexpected destination. Return to the site.")
                                 return
                             }
-                            check(view)
+                            navigation++
                         }
                         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                             if (request.isForMainFrame && response.statusCode !in listOf(403, 503))

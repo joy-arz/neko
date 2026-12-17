@@ -7,7 +7,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
 internal val publicCatalogs = setOf(
-    Site.BOKEPSMP, Site.NUSAREBORN, Site.SEBOKEP, Site.PEMERSATU, Site.DUAVN, Site.NGENTUB
+    Site.BOKEPSMP, Site.NUSAREBORN, Site.SEBOKEP, Site.PEMERSATU, Site.DUAVN, Site.KELASMALAM, Site.NGENTUB
 )
 internal val bokepsmpSearchPath = Regex("/genre/[^/]+/?")
 private val pageSuffix = Regex("/page/([1-9][0-9]*)/?$")
@@ -20,6 +20,7 @@ private val categories = mapOf(
     Site.SEBOKEP to Regex("/category/$slug/?"),
     Site.PEMERSATU to Regex("/(?:teen|skandal|jilbab|viral|colmek|live|exclusive-content|tiktok|ometv|tante|barat|jav|pasutri|rekayasa|vcs|bokep)/?"),
     Site.DUAVN to Regex("/category/$slug/?"),
+    Site.KELASMALAM to Regex("/category/$slug/?"),
     Site.NGENTUB to Regex("/v/category/$slug/?")
 )
 
@@ -34,6 +35,7 @@ internal fun Site.publicVideoPath(url: HttpUrl): Boolean {
         Site.SEBOKEP -> Regex("/$slug-[0-9]+/?").matches(path)
         Site.PEMERSATU -> Regex("/$slug/$slug\\.html").matches(path)
         Site.DUAVN -> wordpressPost.matches(path) && path.trim('/') !in setOf("dang-hot", "xem-nhieu", "report")
+        Site.KELASMALAM -> Regex("/(?!(?:category|tag|page|author)/)$slug/$slug/?").matches(path)
         Site.NGENTUB -> Regex("/v/[0-9]+(?:/$slug)?/?").matches(path)
         else -> false
     }
@@ -52,7 +54,7 @@ internal class PublicCatalog(private val site: Site) : Adapter {
     }.build()
 
     private val cards = when (site) {
-        Site.BOKEPSMP -> "article.loop-video"
+        Site.KELASMALAM, Site.BOKEPSMP -> "article.loop-video"
         Site.NUSAREBORN -> "article.item.movies, .result-item article"
         Site.SEBOKEP -> "article.thumb-block.type-post"
         Site.PEMERSATU -> ".pvs-latest-grid article.pvs-card"
@@ -62,7 +64,7 @@ internal class PublicCatalog(private val site: Site) : Adapter {
     }
 
     private val titleLinks = when (site) {
-        Site.BOKEPSMP, Site.SEBOKEP -> "a[href]:has(.entry-header)"
+        Site.KELASMALAM, Site.BOKEPSMP, Site.SEBOKEP -> "a[href]:has(.entry-header)"
         Site.NUSAREBORN -> ".data a[href], .title a[href], .poster a[href], .thumbnail a[href]"
         Site.PEMERSATU -> ".pvs-card-title a[href], a.pvs-media[href]"
         Site.DUAVN -> ".entry-title a[rel=bookmark][href]"
@@ -100,7 +102,8 @@ internal class PublicCatalog(private val site: Site) : Adapter {
             card.selectFirst(".entry-header, .entry-title, .pvs-card-title, .data h3, .title, a.infos")?.text(),
             link.attr("title"), link.attr("aria-label"), link.text(), image?.attr("alt")
         ).filterNotNull().firstOrNull { it.isNotBlank() }?.trim()?.take(300) ?: return null
-        val thumbnail = sequenceOf("data-src", "data-lazy-src", "data-original", "src")
+        val thumbnail = if (site == Site.DUAVN) card.selectFirst(".post-thumbnail")?.let(Duavn::thumbnail)
+        else sequenceOf("data-src", "data-lazy-src", "data-original", "src")
             .mapNotNull { image?.absUrl(it) }.firstOrNull(site::mediaAllowed)
         val duration = card.selectFirst(".duration, .video-duration, .gmr-duration-item")?.text().orEmpty()
         return Listing(target.toString(), title, duration, thumbnail, duration)

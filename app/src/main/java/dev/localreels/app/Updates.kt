@@ -1,9 +1,12 @@
 package dev.localreels.app
 
+import androidx.core.content.edit
+
+import androidx.core.net.toUri
+
 import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
@@ -44,7 +47,7 @@ internal class Updates(private val app: Application) : AndroidViewModel(app) {
 
     fun enable(value: Boolean) {
         enabled = value
-        prefs.edit().putBoolean("auto", value).apply()
+        prefs.edit { putBoolean("auto", value) }
         if (value) automatic()
     }
 
@@ -78,7 +81,7 @@ internal class Updates(private val app: Application) : AndroidViewModel(app) {
                     Upgrade(version, cachedApk)
                 } catch (_: Exception) {
                     cachedApk.delete()
-                    prefs.edit().remove("pendingVersion").remove("pendingDigest").apply()
+                    prefs.edit { remove("pendingVersion").remove("pendingDigest") }
                     null
                 }
             }
@@ -93,7 +96,7 @@ internal class Updates(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun requestInstall(value: Boolean) {
-        prefs.edit().putBoolean("installRequested", value).apply()
+        prefs.edit { putBoolean("installRequested", value) }
         prompt = value
     }
 
@@ -107,7 +110,7 @@ internal class Updates(private val app: Application) : AndroidViewModel(app) {
                 ready = upgrade
                 prompt = upgrade != null
                 message = if (upgrade == null) "You have the latest version." else "Nekö ${upgrade.version} is ready."
-                prefs.edit().putLong("last", System.currentTimeMillis()).apply()
+                prefs.edit { putLong("last", System.currentTimeMillis()) }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -163,8 +166,8 @@ internal class Updates(private val app: Application) : AndroidViewModel(app) {
             verifyArchive(temp, version)
             val file = File(directory, "Neko.apk")
             check(temp.renameTo(file))
-            prefs.edit().putString("pendingVersion", version).putString("pendingDigest", digest)
-                .putBoolean("installRequested", false).apply()
+            prefs.edit { putString("pendingVersion", version).putString("pendingDigest", digest)
+                .putBoolean("installRequested", false) }
             return Upgrade(version, file)
         } finally { temp.delete() }
     }
@@ -203,7 +206,7 @@ private fun install(context: android.content.Context, updates: Updates) {
     try {
         if (!context.packageManager.canRequestPackageInstalls()) {
             updates.requestInstall(true)
-            context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+            context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
             return
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)

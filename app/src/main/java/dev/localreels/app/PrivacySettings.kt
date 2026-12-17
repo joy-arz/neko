@@ -1,5 +1,7 @@
 package dev.localreels.app
 
+import androidx.core.content.edit
+
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,8 +69,8 @@ internal fun PrivacySettings(model: LibraryModel, speedChanged: (Float) -> Unit)
         Text("Privacy and storage", style = MaterialTheme.typography.titleMedium)
         Text("Watch history and resume", style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Choice("On", history) { history = true; prefs.edit().putBoolean("history", true).apply() }
-            Choice("Off", !history) { history = false; prefs.edit().putBoolean("history", false).apply() }
+            Choice("On", history) { history = true; prefs.edit { putBoolean("history", true) } }
+            Choice("Off", !history) { history = false; prefs.edit { putBoolean("history", false) } }
         }
         Choice(if (privateMode) "Private session active" else "Private session", privateMode) {
             app.privateMode.value = !privateMode
@@ -125,7 +127,7 @@ internal fun PrivacySettings(model: LibraryModel, speedChanged: (Float) -> Unit)
                 operation {
                     app.lists.merge(data.records)
                     app.library.restoreFavorites(data.favorites)
-                    app.getSharedPreferences("feed", 0).edit().putFloat("boost", data.speed).apply()
+                    app.getSharedPreferences("feed", 0).edit { putFloat("boost", data.speed) }
                     speedChanged(data.speed)
                     "Library merged."
                 }
